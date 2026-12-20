@@ -194,3 +194,18 @@ Things an app must get right, each learned from a failure on the unit:
   directory too. Publish files with a rename.
 - posrelay logs `nfc_mode: open …/omnivision_tcm.0/nfc_mode failed: No such file or directory`
   before `PICCARD_OPEN` on this unit. The read worked regardless; reported to the firmware owner.
+
+## Hotspot and tethering (measured 2026-12-20)
+
+- The system hotspot works (Settings › Hotspot & tethering): interface `ap0`, `dumpsys tethering`
+  shows `ap0 - TetheredState` with the mobile interface `ccmni0` as upstream, although the carrier
+  configuration says `isDunRequired: true`. No client was connected, so internet through the
+  hotspot is not yet verified.
+- Radio: 2.4 GHz channels 1-13 and 5 GHz channels 36-48 and 149-165, 16 clients at most, WPA3-SAE
+  and automatic channel selection. `STA + AP Concurrency Supported: false`: the hotspot and a
+  Wi-Fi client connection cannot run together.
+- `cmd wifi start-softap` and `stop-softap` are refused to the adb shell on this `user` build.
+- From an ordinary app (`apps/wired`): `TetheringManager.startTethering` is a blocked hidden API,
+  with or without the modify-settings app-op; `WifiManager.getSoftApConfiguration` and
+  `registerSoftApCallback` throw `SecurityException`. `registerTetheringEventCallback` works.
+- Kernel 6.6 (GKI): policy routing, NAT masquerade, TUN and WireGuard are built in.
