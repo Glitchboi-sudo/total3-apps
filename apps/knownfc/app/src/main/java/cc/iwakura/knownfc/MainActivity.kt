@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import cc.iwakura.knownfc.Pulso.Weight
+import cc.iwakura.total3.posil.Apdu
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,6 +38,13 @@ class MainActivity : Activity() {
     private var printing = false
     /** Set to stop the scan that owns it; each scan gets its own. */
     private var scanCancelled: AtomicBoolean? = null
+    /** The card on screen was read through the contact chip reader (allows chip + NIP). */
+    private var lastViaChip = false
+    /** NIP screen state: digits typed so far, up to 4. Never logged or saved. */
+    private var pinDigits = StringBuilder()
+    private var pinDots: TextView? = null
+    private var pinOpen = false
+    private var pinBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,6 +69,7 @@ class MainActivity : Activity() {
         showHome()
         intent?.getStringExtra(EXTRA_OPEN)?.let { showBackup(File(it)) }
         if (intent?.getBooleanExtra(EXTRA_SELFTEST, false) == true) selfTest()
+        if (intent?.getBooleanExtra(EXTRA_PIN, false) == true) showPinPad(null)
         if (intent?.getBooleanExtra(EXTRA_RECEIPT, false) == true) shownCard?.let { showReceipt(it) }
         if (intent?.getBooleanExtra(EXTRA_SCAN, false) == true) showScan(Reader.relayAccess().allowed)
         if (intent?.getBooleanExtra(EXTRA_SWIPE, false) == true) showSwipe()
@@ -72,6 +81,8 @@ class MainActivity : Activity() {
 
     private fun showHome() {
         onHome = true
+        pinOpen = false
+        lastViaChip = false
         content.removeAllViews()
         content.addView(label(getString(R.string.app_name).uppercase(), 42f, Pulso.NEON, Weight.BOLD, 0.12f).also {
             Pulso.glitch(it, resources.displayMetrics.density)
@@ -92,7 +103,10 @@ class MainActivity : Activity() {
         }, below(22))
 
         content.addView(button("ESCANEAR TARJETA", filled = true) { showScan(access.allowed) }, below(14))
-        if (access.allowed) content.addView(button("LEER BANDA", filled = false) { showSwipe() }, below(10))
+        if (access.allowed) {
+            content.addView(button("CHIP + NIP", filled = false) { showScan(access.allowed, pinMode = true) }, below(10))
+            content.addView(button("LEER BANDA", filled = false) { showSwipe() }, below(10))
+        }
 
         val files = backupsDir().listFiles { f -> f.isFile && f.name.endsWith(".json") }
             ?.sortedByDescending { it.name }.orEmpty()
@@ -191,10 +205,14 @@ class MainActivity : Activity() {
      * The full-screen view shown while the reader works. With access to the reader it follows a
      * real read; without it the view runs as a demonstration and says so.
      */
-    private fun showScan(readerAllowed: Boolean) {
+    private fun showScan(readerAllowed: Boolean, pinMode: Boolean = false) {
         val view = openScanView(demo = !readerAllowed)
-        Log.i(TAG, "scan view shown: demo=${!readerAllowed}")
-        if (readerAllowed) startScan(view)
+        if (pinMode) {
+            view.searchingTitle = "INSERTA EL CHIP"
+            view.searchingLog = listOf("> ranura de chip lista", "> al leer: verificación de NIP", "> esperando chip…")
+        }
+        Log.i(TAG, "scan view shown: demo=${!readerAllowed} pinMode=$pinMode")
+        if (readerAllowed) startScan(view, pinMode)
     }
 
     /** The same view while the magnetic stripe reader waits for a swipe. */
@@ -282,7 +300,7 @@ class MainActivity : Activity() {
         return view
     }
 
-    private fun startScan(view: ScanView) {
+    private fun startScan(view: ScanView, pinMode: Boolean = false) {
         val cancelled = AtomicBoolean(false).also { scanCancelled = it }
         thread(name = "scan") {
             var commands = 0
@@ -290,6 +308,7 @@ class MainActivity : Activity() {
                 Reader.scan(
                     backupsDir(),
                     cancelled = { cancelled.get() },
+                    chipOnly = pinMode,
                     onStage = { stage ->
                         view.phase = when (stage) {
                             Reader.Stage.WAITING -> ScanView.Phase.SEARCHING
@@ -323,9 +342,14 @@ class MainActivity : Activity() {
                 when {
                     problem != null -> showError(problem, "NO SE PUDO LEER")
                     else -> {
+                        lastViaChip = result.viaChip
                         showCard(card!!)
                         card.optString("save_error").takeIf { it.isNotEmpty() }?.let {
                             content.addView(note("El respaldo no se guardó: $it"), 1)
+                        }
+                        if (pinMode) {
+                            if (result.viaChip) showPinPad(card)
+                            else content.addView(note("Se leyó sin contacto. Para CHIP + NIP inserta la tarjeta en la ranura del chip y reintenta."), 1)
                         }
                     }
                 }
@@ -351,6 +375,7 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------------------------ card
 
     private fun showBackup(file: File) {
+        lastViaChip = false
         val json = describe(file)
         if (json == null) return showError("El núcleo no pudo leer el respaldo.")
         if (json.has("error")) return showError(json.getString("error"))
@@ -360,6 +385,7 @@ class MainActivity : Activity() {
 
     private fun showCard(json: JSONObject) {
         onHome = false
+        pinOpen = false
         shownCard = json
         content.removeAllViews()
         content.addView(backLink("RESPALDOS") { showHome() })
@@ -391,9 +417,137 @@ class MainActivity : Activity() {
         }, below(16))
 
         content.addView(button("IMPRIMIR TICKET", filled = false) { showReceipt(json) }, below(12))
+        if (lastViaChip && Reader.relayAccess().allowed) {
+            content.addView(button("VERIFICAR NIP", filled = false) { showPinPad(json) }, below(10))
+        }
 
         val sections = json.getJSONArray("sections")
         for (i in 0 until sections.length()) addSection(sections.getJSONObject(i))
+    }
+
+    // --------------------------------------------------------------------------------- chip + NIP
+
+    /**
+     * NIP entry for a chip already read. The PIN is typed on this screen (the terminal's own PIN
+     * pad is closed to apps), sent to the card with an offline plaintext VERIFY and never kept.
+     */
+    private fun showPinPad(card: JSONObject?) {
+        onHome = false
+        pinOpen = true
+        pinBusy = false
+        pinDigits = StringBuilder()
+        content.removeAllViews()
+        content.addView(backLink("TARJETA") { card?.let { showCard(it) } ?: showHome() })
+        content.addView(label("NIP", 30f, Pulso.NEON, Weight.BOLD, 0.1f).also {
+            Pulso.glitch(it, resources.displayMetrics.density)
+        })
+        content.addView(label("// CHIP + NIP · VERIFICACIÓN OFFLINE", 11f, Pulso.MUTED, Weight.MONO, 0.08f).pad(top = 6))
+
+        val dots = label("", 34f, Pulso.TEXT, Weight.MONO, 0.25f)
+        pinDots = dots
+        content.addView(plate(Pulso.CYAN) {
+            addView(header("NIP DE LA TARJETA", Pulso.CYAN))
+            addView(dots.pad(top = 12))
+            addView(label("4 dígitos. Se envían solo a la tarjeta con VERIFY (00 20 00 80 08); no se guardan ni se registran.",
+                12f, Pulso.MUTED).pad(top = 8))
+        }, below(14))
+
+        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK")
+        for (row in keys.chunked(3)) {
+            content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                row.forEachIndexed { i, key ->
+                    addView(pinKey(key), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (i > 0) marginStart = dp(8)
+                    })
+                }
+            }, below(8))
+        }
+        renderPin()
+    }
+
+    private fun pinKey(key: String): View = label(key, 22f,
+        if (key == "OK") Pulso.VOID else Pulso.CYAN, Weight.BOLD, 0.04f).apply {
+        background = if (key == "OK") CutPlate(resources.displayMetrics.density, Pulso.NEON, Pulso.NEON, cut = 10f)
+        else CutPlate(resources.displayMetrics.density, Pulso.PANEL, Pulso.CYAN, cut = 10f)
+        gravity = Gravity.CENTER
+        setPadding(0, dp(14), 0, dp(14))
+        isClickable = true
+        setOnClickListener { onPinKey(key) }
+    }
+
+    private fun onPinKey(key: String) {
+        if (pinBusy) return
+        when (key) {
+            "⌫" -> if (pinDigits.isNotEmpty()) pinDigits.deleteCharAt(pinDigits.length - 1)
+            "OK" -> {
+                if (pinDigits.length == 4) { submitPin(); return }
+                else { pinDots?.let { it.text = "INGRESA 4 DÍGITOS"; it.setTextColor(Pulso.AMBER) }; return }
+            }
+            else -> if (pinDigits.length < 4) pinDigits.append(key)
+        }
+        renderPin()
+    }
+
+    private fun renderPin() {
+        pinDots?.let {
+            it.setTextColor(Pulso.TEXT)
+            it.text = (0 until 4).joinToString("  ") { i -> if (i < pinDigits.length) "●" else "○" }
+        }
+    }
+
+    private fun submitPin() {
+        pinBusy = true
+        val pin = pinDigits.toString().toCharArray()
+        pinDigits.setLength(0)
+        renderPin()
+        val block = try {
+            Apdu.pinBlockFormat2(pin)
+        } catch (e: Exception) {
+            pin.fill('\u0000')
+            pinBusy = false
+            pinDots?.text = "NIP inválido"
+            pinDots?.setTextColor(Pulso.DANGER)
+            return
+        }
+        pin.fill('\u0000')
+        pinDots?.let { it.setTextColor(Pulso.CYAN); it.text = "ENVIANDO A LA TARJETA…" }
+        thread(name = "chip-pin") {
+            val result = try {
+                Reader.verifyChipPin(block)
+            } catch (e: Throwable) {
+                Log.e(TAG, "chip pin crashed", e)
+                Reader.ChipPin(false, "La verificación falló: ${e.message}.", null, null)
+            } finally {
+                block.fill(0)
+            }
+            // Never the PIN itself: outcome, application and status word only.
+            Log.i(TAG, "chip pin: ok=${result.ok} aid=${result.aid} sw=${result.sw}")
+            runOnUiThread { if (pinOpen) showPinResult(result) }
+        }
+    }
+
+    private fun showPinResult(result: Reader.ChipPin) {
+        onHome = false
+        pinOpen = true
+        pinBusy = false
+        content.removeAllViews()
+        content.addView(backLink("TARJETA") { shownCard?.let { showCard(it) } ?: showHome() })
+        content.addView(label("RESULTADO NIP", 26f, Pulso.NEON, Weight.BOLD, 0.08f))
+        val color = if (result.ok) Pulso.CYAN else Pulso.AMBER
+        content.addView(plate(color) {
+            addView(header(if (result.ok) "NIP CORRECTO" else "VERIFICACIÓN DE NIP", color))
+            addView(label(result.message, 18f, Pulso.TEXT, Weight.SEMIBOLD).pad(top = 10))
+            result.aid?.let { aid ->
+                addView(label("Aplicación  ${aid.chunked(2).joinToString(" ")}", 12f, Pulso.MUTED, Weight.MONO).pad(top = 8))
+            }
+            result.sw?.let { sw ->
+                addView(label("Respuesta de la tarjeta (SW)  $sw", 12f, Pulso.MUTED, Weight.MONO).pad(top = 4))
+            }
+        }, below(16))
+        content.addView(button("PROBAR OTRO NIP", filled = false) { showPinPad(shownCard) }, below(10))
+        content.addView(note("El NIP se escribió aquí y viajó solo a la tarjeta (VERIFY 00 20 00 80 08). No queda copia en el respaldo ni en el log."), below(14))
+        Log.i(TAG, "pin result shown: ok=${result.ok} sw=${result.sw}")
     }
 
     // --------------------------------------------------------------------------------- receipt
@@ -532,6 +686,7 @@ class MainActivity : Activity() {
         when {
             scan != null -> closeScan()
             onHome -> super.onBackPressed()
+            pinOpen && card != null -> showCard(card)
             // From the receipt, back returns to the card it was made from.
             card != null && content.findViewWithTag<View>(RECEIPT) != null -> showCard(card)
             else -> showHome()
@@ -605,5 +760,7 @@ class MainActivity : Activity() {
         const val EXTRA_SWIPE = "swipe"
         /** Debug aid: with `--ez selftest true`, read a made-up chip through the core (no reader). */
         const val EXTRA_SELFTEST = "selftest"
+        /** Debug aid: with `--ez pinscreen true`, open the NIP pad (sends nothing until OK). */
+        const val EXTRA_PIN = "pinscreen"
     }
 }

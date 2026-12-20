@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.nfc.NfcAdapter
+import cc.iwakura.total3.posil.Apdu
 import cc.iwakura.total3.posil.Icc
 import cc.iwakura.total3.posil.Msr
 import cc.iwakura.total3.posil.Picc
@@ -93,7 +94,7 @@ object Reader {
     enum class Stage { WAITING, FOUND, READING }
 
     /** The card as the core's JSON, or a sentence for the user saying why there is none. */
-    class Scan(val json: String?, val problem: String?)
+    class Scan(val json: String?, val problem: String?, val viaChip: Boolean = false)
 
     /**
      * Reads one card: the chip in the contact slot if there is one, otherwise the contactless
@@ -107,23 +108,48 @@ object Reader {
         cancelled: () -> Boolean,
         onStage: (Stage) -> Unit,
         onCommand: (ByteArray) -> Unit,
+        chipOnly: Boolean = false,
     ): Scan {
         return try {
             withClient { client ->
-                val chip = Icc.readIfPresent(client) { atr, channel ->
+                fun readChip(): String? = Icc.readIfPresent(client) { atr, channel ->
                     onStage(Stage.FOUND)
                     onStage(Stage.READING)
                     Core.readContact(atr, { command -> onCommand(command); channel.exchange(command) }, backups.absolutePath)
                 }
-                onStage(Stage.WAITING)
-                Scan(chip ?: Picc.read(client, waitMs = waitMs, cancelled = cancelled) { target, channel ->
-                    onStage(Stage.FOUND)
-                    onStage(Stage.READING)
-                    Core.readContactless(
-                        target.type, target.uid, target.atqa, target.sak ?: -1, target.ats,
-                        { command -> onCommand(command); channel.exchange(command) }, backups.absolutePath,
-                    )
-                }, null)
+                if (chipOnly) {
+                    // Chip + NIP: only the contact slot. Wait for a chip instead of going contactless.
+                    val deadline = System.nanoTime() + waitMs * 1_000_000
+                    onStage(Stage.WAITING)
+                    while (true) {
+                        val chip = readChip()
+                        if (chip != null) return@withClient Scan(chip, null, viaChip = true)
+                        if (cancelled() || System.nanoTime() >= deadline) {
+                            return@withClient Scan(null, if (cancelled()) "Escaneo cancelado." else
+                                "No se detectó ninguna tarjeta en la ranura del chip. Insértala a fondo y reintenta.")
+                        }
+                        try {
+                            Thread.sleep(400)
+                        } catch (e: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            return@withClient Scan(null, "Escaneo cancelado.")
+                        }
+                    }
+                }
+                val chip = readChip()
+                if (chip != null) {
+                    Scan(chip, null, viaChip = true)
+                } else {
+                    onStage(Stage.WAITING)
+                    Scan(Picc.read(client, waitMs = waitMs, cancelled = cancelled) { target, channel ->
+                        onStage(Stage.FOUND)
+                        onStage(Stage.READING)
+                        Core.readContactless(
+                            target.type, target.uid, target.atqa, target.sak ?: -1, target.ats,
+                            { command -> onCommand(command); channel.exchange(command) }, backups.absolutePath,
+                        )
+                    }, null, viaChip = false)
+                }
             }
         } catch (e: ReaderException) {
             Scan(null, when (e.problem) {
@@ -174,6 +200,78 @@ object Reader {
     } catch (e: IOException) {
         Swipe(null, "Se cortó la conexión con el lector: ${e.message}.")
     }
+
+    /** Outcome of sending the NIP to the chip. [sw] is the card's status word, in hex. */
+    class ChipPin(val ok: Boolean, val message: String, val aid: String?, val sw: String?)
+
+    /**
+     * Chip + NIP: inserts no card itself. With the card in the contact slot this re-selects the
+     * card's payment application (public AID list, the same the core tries when a chip has no
+     * PSE) and sends an offline plaintext PIN VERIFY (`00 20 00 80 08 <block>`). Blocking: call
+     * it off the main thread. [pinBlock] belongs to the caller, who must zero it afterwards; the
+     * PIN is never logged, stored or returned.
+     */
+    fun verifyChipPin(pinBlock: ByteArray): ChipPin = try {
+        withClient { client ->
+            Icc.readIfPresent(client, allowPinVerify = true) { _, channel ->
+                val aid = PAYMENT_AIDS.firstOrNull { candidate ->
+                    val answer = channel.exchange(selectApplication(candidate))
+                    answer != null && answer.size >= 2 &&
+                        (answer[answer.size - 2].toInt() and 0xff) == 0x90 &&
+                        (answer[answer.size - 1].toInt() and 0xff) == 0x00
+                }
+                if (aid == null) {
+                    ChipPin(false, "La tarjeta no ofreció ninguna aplicación de pago conocida.", null, null)
+                } else {
+                    val command = Apdu.verifyPlain(pinBlock)
+                    val answer = try {
+                        channel.exchange(command)
+                    } finally {
+                        command.fill(0)
+                    }
+                    val aidHex = aid.joinToString("") { "%02X".format(it) }
+                    if (answer == null || answer.size < 2) {
+                        ChipPin(false, "La tarjeta no respondió a la verificación del NIP.", aidHex, null)
+                    } else {
+                        val sw1 = answer[answer.size - 2].toInt() and 0xff
+                        val sw2 = answer[answer.size - 1].toInt() and 0xff
+                        val sw = "%02X%02X".format(sw1, sw2)
+                        when {
+                            sw1 == 0x90 && sw2 == 0x00 -> ChipPin(true, "NIP correcto.", aidHex, sw)
+                            sw1 == 0x63 && (sw2 and 0xF0) == 0xC0 -> {
+                                val tries = sw2 and 0x0F
+                                val message = if (tries == 0) "NIP bloqueado: la tarjeta ya no tiene intentos."
+                                else "NIP incorrecto · quedan $tries intento(s)."
+                                ChipPin(false, message, aidHex, sw)
+                            }
+                            else -> ChipPin(false, "La tarjeta respondió $sw a la verificación del NIP.", aidHex, sw)
+                        }
+                    }
+                }
+            }
+        } ?: ChipPin(false, "No hay tarjeta en la ranura del chip. Insértala y reintenta.", null, null)
+    } catch (e: ReaderException) {
+        ChipPin(false, "El lector de chip falló (${e.message}). Retira la tarjeta y reintenta.", null, null)
+    } catch (e: PosilException) {
+        ChipPin(false, when (e.reason) {
+            PosilException.Reason.REJECTED -> "El lector está en uso por otra app, o esta app no está admitida. Cierra la otra app y reintenta."
+            PosilException.Reason.NOT_READY -> "El procesador de la terminal no está listo. Espera unos segundos y reintenta."
+            PosilException.Reason.TIMEOUT -> "El lector no respondió a tiempo. Reintenta; si se repite, reinicia la terminal."
+            PosilException.Reason.DISCONNECTED -> "Se cortó la conexión con el lector. Reintenta."
+            PosilException.Reason.REFUSED -> "La app se negó a enviar el comando: ${e.message}."
+        }, null, null)
+    } catch (e: IOException) {
+        ChipPin(false, "Se cortó la conexión con el lector: ${e.message}.", null, null)
+    }
+
+    private fun selectApplication(aid: ByteArray): ByteArray =
+        byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, aid.size.toByte()) + aid + byteArrayOf(0x00)
+
+    /** Public payment AIDs, in the same order as the core's reading.rs. */
+    private val PAYMENT_AIDS: List<ByteArray> = listOf(
+        "A0000000031010", "A0000000032010", "A0000000041010", "A0000000043060",
+        "A00000002501", "A0000007241010", "A0000001523010", "A0000000651010", "A000000333010101",
+    ).map { text -> ByteArray(text.length / 2) { i -> text.substring(i * 2, i * 2 + 2).toInt(16).toByte() } }
 
     /**
      * Prints a raster on the thermal printer. Blocking: call it off the main thread. Returns
