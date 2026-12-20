@@ -70,7 +70,9 @@ class PosilClient(input: InputStream, private val output: OutputStream) : Closea
                 if (length !in 4..Posil.MAX_FRAME) throw IOException("frame length $length")
                 val payload = ByteArray(length)
                 input.readFully(payload)
-                when (val message = Posil.decode(payload) { pending[it]?.cmd }) {
+                val message = Posil.decode(payload) { pending[it]?.cmd }
+                payload.fill(0) // a card's answer may hold cardholder data; decode copied what it needs
+                when (message) {
                     is Posil.Message.Reply -> pending.remove(message.serial)?.let {
                         it.reply = Reply(message.error, message.body)
                         it.done.countDown()

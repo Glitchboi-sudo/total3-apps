@@ -29,6 +29,7 @@ mod desktop {
 pub use desktop::*;
 
 pub mod present;
+pub mod reading;
 
 #[cfg(target_os = "android")]
 mod android;

@@ -228,3 +228,17 @@ pub fn backup_json(path: &Path) -> String {
         Err(error) => error_json(&error.to_string()),
     }
 }
+
+/// The card just read, with where its backup was saved (`"saved"`) or why it was not (`"save_error"`).
+pub fn reading_json(capture: &Capture, saved: Result<&str, &str>) -> String {
+    let mut out = card(capture).to_json();
+    out.pop(); // the closing brace
+    let (key, value) = match saved {
+        Ok(path) => ("saved", path),
+        Err(reason) => ("save_error", reason),
+    };
+    out.push_str(&format!(",\"{key}\":"));
+    quote(value, &mut out);
+    out.push('}');
+    out
+}

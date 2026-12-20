@@ -19,6 +19,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
@@ -34,6 +35,8 @@ class MainActivity : Activity() {
     /** The card on screen, kept so the receipt view can return to it. */
     private var shownCard: JSONObject? = null
     private var printing = false
+    /** Set to stop the scan that owns it; each scan gets its own. */
+    private var scanCancelled: AtomicBoolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +55,7 @@ class MainActivity : Activity() {
         intent?.getStringExtra(EXTRA_OPEN)?.let { showBackup(File(it)) }
         if (intent?.getBooleanExtra(EXTRA_RECEIPT, false) == true) shownCard?.let { showReceipt(it) }
         if (intent?.getBooleanExtra(EXTRA_SCAN, false) == true) showScan(Reader.relayAccess().allowed)
+        if (intent?.getBooleanExtra(EXTRA_SELFTEST, false) == true) selfTest()
     }
 
     private fun backupsDir(): File = File(getExternalFilesDir(null), "backups").apply { mkdirs() }
@@ -73,7 +77,7 @@ class MainActivity : Activity() {
             addView(header("LECTOR", state))
             addView(label(if (access.allowed) "EN LÍNEA" else "SIN ACCESO", 24f, state, Weight.BOLD, 0.06f).pad(top = 10))
             addView(label(
-                if (access.allowed) "El lector del aparato responde. La lectura de tarjetas llega en la siguiente versión."
+                if (access.allowed) "El lector del aparato responde. Para leer un chip, insértalo antes de tocar ESCANEAR TARJETA; sin contacto, acerca la tarjeta después."
                 else "La imagen del sistema todavía no admite esta app. Por ahora solo se pueden abrir respaldos.",
                 14f, Pulso.TEXT,
             ).pad(top = 6))
@@ -155,17 +159,34 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Reads a made-up chip through the core and shows it; the backup goes to the cache, not the list. */
+    private fun selfTest() {
+        val directory = File(cacheDir, "selftest").apply { deleteRecursively() }
+        val handedOver = mutableListOf<ByteArray>()
+        val json = JSONObject(SelfTest.readSyntheticChip(directory, handedOver))
+        if (json.has("error")) return showError(json.getString("error"), "AUTOPRUEBA")
+        val saved = json.optString("saved")
+        val fullNumber = "4111111111111111"
+        val leaked = json.toString().replace(" ", "").contains(fullNumber) ||
+            (saved.isNotEmpty() && File(saved).readText().contains(fullNumber))
+        val zeroed = handedOver.all { answer -> answer.all { it == 0.toByte() } }
+        Log.i(TAG, "selftest: title=${json.optString("title")} apdus=${handedOver.size} saved=${saved.isNotEmpty()} " +
+            "numberTruncated=${!leaked} answersZeroed=$zeroed")
+        showCard(json)
+        content.addView(note("Autoprueba con una tarjeta inventada: no viene del lector."), 1)
+    }
+
     // ------------------------------------------------------------------------------------ scan
 
     /**
-     * The full-screen view shown while the reader works. Reading itself is not wired yet: without
-     * access the view runs as a demonstration and says so; with access it waits (next version).
+     * The full-screen view shown while the reader works. With access to the reader it follows a
+     * real read; without it the view runs as a demonstration and says so.
      */
     private fun showScan(readerAllowed: Boolean) {
         closeScan()
         val view = ScanView(this).apply {
             setBackgroundColor(Pulso.VOID)
-            demo = true
+            demo = !readerAllowed
             isClickable = true
         }
         scan = view
@@ -178,10 +199,64 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(48), dp(24), dp(14))
             setOnClickListener { closeScan() }
         }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-        Log.i(TAG, "scan view shown: demo=true readerAllowed=$readerAllowed")
+        Log.i(TAG, "scan view shown: demo=${!readerAllowed}")
+        if (readerAllowed) startScan(view)
+    }
+
+    private fun startScan(view: ScanView) {
+        val cancelled = AtomicBoolean(false).also { scanCancelled = it }
+        thread(name = "scan") {
+            var commands = 0
+            val result = try {
+                Reader.scan(
+                    backupsDir(),
+                    cancelled = { cancelled.get() },
+                    onStage = { stage ->
+                        view.phase = when (stage) {
+                            Reader.Stage.WAITING -> ScanView.Phase.SEARCHING
+                            Reader.Stage.FOUND -> ScanView.Phase.FOUND
+                            Reader.Stage.READING -> ScanView.Phase.READING
+                        }
+                    },
+                    onCommand = { command ->
+                        view.feed(command)
+                        // The number of exchanges is not known beforehand; a full read takes about 40.
+                        view.progress = minOf(0.95f, ++commands / 40f)
+                    },
+                )
+            } catch (e: Throwable) {
+                Log.e(TAG, "scan crashed", e)
+                Reader.Scan(null, "La lectura falló: ${e.message}.")
+            }
+            val card = result.json?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val problem = result.problem ?: card?.optString("error")?.takeIf { it.isNotEmpty() }
+                ?: if (card == null) "El núcleo no devolvió una tarjeta." else null
+            // Log what happened without identifiers: the title and counts only.
+            Log.i(TAG, "scan result: ${problem ?: "card title=${card!!.optString("title")} complete=${card.optBoolean("complete")} saved=${card.has("saved")}"} apdus=$commands")
+            view.progress = 1f
+            view.phase = if (problem == null) ScanView.Phase.DONE else ScanView.Phase.FAILED
+            if (cancelled.get()) return@thread
+            // Leave the closing phase on screen for a moment before showing the result.
+            Thread.sleep(if (problem == null) 900 else 1400)
+            runOnUiThread {
+                if (cancelled.get() || scan !== view) return@runOnUiThread
+                closeScan()
+                when {
+                    problem != null -> showError(problem, "NO SE PUDO LEER")
+                    else -> {
+                        showCard(card!!)
+                        card.optString("save_error").takeIf { it.isNotEmpty() }?.let {
+                            content.addView(note("El respaldo no se guardó: $it"), 1)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun closeScan() {
+        scanCancelled?.set(true)
+        scanCancelled = null
         scan?.let { root.removeView(it) }
         root.findViewWithTag<View>(SCAN_CANCEL)?.let { root.removeView(it) }
         scan = null
@@ -360,13 +435,13 @@ class MainActivity : Activity() {
         addView(label(text, 13f, Pulso.MUTED).apply { setPadding(dp(12), dp(2), 0, dp(2)) })
     }
 
-    private fun showError(message: String) {
+    private fun showError(message: String, heading: String = "NO SE PUDO ABRIR") {
         onHome = false
         content.removeAllViews()
         content.addView(backLink("RESPALDOS") { showHome() })
         content.addView(label("ERROR", 26f, Pulso.DANGER, Weight.BOLD, 0.1f))
         content.addView(plate(Pulso.DANGER) {
-            addView(header("NO SE PUDO ABRIR", Pulso.DANGER))
+            addView(header(heading, Pulso.DANGER))
             addView(label(message, 15f, Pulso.TEXT).pad(top = 10))
         }, below(16))
         Log.w(TAG, "error shown: $message")
@@ -447,5 +522,7 @@ class MainActivity : Activity() {
         const val EXTRA_RECEIPT = "receipt"
         /** Debug aid: with `--ez scan true`, open the scan view. */
         const val EXTRA_SCAN = "scan"
+        /** Debug aid: with `--ez selftest true`, read a made-up chip through the core (no reader). */
+        const val EXTRA_SELFTEST = "selftest"
     }
 }

@@ -5,13 +5,25 @@ Total 3 (Kozen K1352) running AOSP 15. See `../../docs/DEVICE.md` for what that 
 
 ## Status (2026-12-20)
 
-Version `0.2.0`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.
+Version `0.4.0`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.
 
 - Opens knowNFC backups (and `nfcprobe` FeliCa dumps) and shows the same reports as the desktop
   app. The decoding is the desktop's Rust code, built as a native library (`core/`).
-- Shows whether the device's reader is reachable. On the current system image it is not, so
-  **the app cannot read a card yet**; that needs the image to admit this package and certificate
-  (`../../docs/DEVICE.md`, `../../docs/signing/README.md`).
+- Reads a card with the device's own readers (**written and tested on the host only; not yet run
+  against the hardware**, because the system image on the unit did not admit the app when this
+  was written; see `../../docs/DEVICE.md`, `../../docs/signing/README.md`):
+  - SCAN first checks the contact slot; with a chip inserted it reads the chip, otherwise it
+    waits up to 30 s for a contactless card.
+  - The reading is the desktop's `isodep::read` (NDEF Type 4, Movilidad Integrada, payment
+    applications without opening a transaction), driven from Rust; each APDU is a JNI call back
+    into Kotlin, which sends it through `shared/posil`.
+  - The readers work at APDU level only, so a MIFARE Classic or a Type 2 tag yields its identity
+    and a partial capture. FeliCa is not offered by the reader's documented commands.
+  - Card numbers are truncated (first 6, last 4) by the desktop's `emv::redact` inside the core,
+    before anything is returned, shown or saved. Answers are never logged, and the arrays that
+    carried them are zeroed.
+  - Every read is saved as a knowNFC backup in the app's `backups/` folder.
+- Without access to the reader the scan view runs as a labelled demonstration.
 
 The look follows the desktop's "Pulso" palette with hard edges: cut-corner plates, a grid
 backdrop and the Chakra Petch typeface (bundled, SIL OFL 1.1, `licenses/ChakraPetch-OFL.txt`).
@@ -23,7 +35,8 @@ are rows, not fixed-width text.
 - `app/`: Kotlin UI (`MainActivity`), look (`Pulso`), reader access check (`Reader`), JNI declarations (`Core`).
 - `core/`: Rust crate `knownfc-core`. It compiles knowNFC's library modules from the desktop
   checkout, which must be at `~/Code/knowNFC` (a sibling of this repository), without modifying
-  it. `src/present.rs` turns a capture into sections; `src/android.rs` is the JNI bridge.
+  it. `src/present.rs` turns a capture into sections; `src/reading.rs` reads a card through any
+  APDU channel (and adapts a contact chip's directory); `src/android.rs` is the JNI bridge.
 
 ## Build and run
 
@@ -39,6 +52,9 @@ Try it without a reader:
 ```
 (cd apps/knownfc/core && cargo test && cargo run --example synthetic_backups -- ../../../data/synthetic)
 adb -s <serial> push data/synthetic/. /sdcard/Android/data/cc.iwakura.knownfc/files/backups/
+# the whole reading path (JNI callback, redaction, saving) with a made-up chip, on the device:
+adb -s <serial> shell am start -n cc.iwakura.knownfc/.MainActivity --ez selftest true
+adb -s <serial> logcat -d | grep "knownfc.*selftest"
 ```
 
 Pinned: Gradle 9.9.4 (wrapper, with distribution checksum), Android Gradle Plugin 9.5.3,

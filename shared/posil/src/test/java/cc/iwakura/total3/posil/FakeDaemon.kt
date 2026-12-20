@@ -20,7 +20,17 @@ class FakeDaemon(
     /** Status word of the 4146 event for chunk index N; default 0. */
     private val printCodes: Map<Int, Int> = emptyMap(),
     private val silentCommands: Set<Int> = emptySet(),
+    /** Status word and data of each PICC_DETECT in turn; the last one repeats. */
+    private val detects: List<Pair<Int, ByteArray?>> = listOf(Picc.CODE_NO_CARD to null),
+    private val piccOpenCode: Int = 0,
+    /** Whether a card sits in the chip slot, and what it answers to the reset. */
+    private val chipPresent: Boolean = false,
+    private val atr: ByteArray? = byteArrayOf(0x3B, 0x68, 0x00, 0x00),
+    /** The card: answer to a command APDU, or `null` for a status word that carries no data. */
+    private val card: (ByteArray) -> ByteArray? = { null },
 ) {
+    private var detectCount = 0
+
     /** Every request received: command id and its argument bytes. */
     val received = mutableListOf<Pair<Int, ByteArray>>()
 
@@ -62,6 +72,18 @@ class FakeDaemon(
                         void(serial)
                         send(generalBody(ParcelOut().int(1).int(Posil.EVENT_PRINT_RESULT), cmd, printCodes[index] ?: 0, ByteArray(0)))
                     }
+                    Posil.PICC_OPEN -> general(serial, cmd, piccOpenCode, null)
+                    Posil.PICC_CLOSE, Posil.PICC_REMOVE, Posil.ICC_SELECT_SLOT, Posil.ICC_CLOSE -> general(serial, cmd, 0, null)
+                    Posil.PICC_DETECT -> {
+                        val (code, data) = detects[minOf(detectCount++, detects.lastIndex)]
+                        general(serial, cmd, code, data)
+                    }
+                    Posil.ICC_DETECT -> general(serial, cmd, if (chipPresent) 0 else 0xF101, null)
+                    Posil.ICC_OPEN -> general(serial, cmd, if (atr != null) 0 else 0xF102, atr)
+                    Posil.PICC_APDU, Posil.ICC_APDU -> {
+                        val answer = card(ParcelIn(args).bytes()!!)
+                        general(serial, cmd, if (answer != null) 0 else 0xF320, answer)
+                    }
                     else -> send(ParcelOut().int(0).int(serial).int(Posil.ERROR_NOT_SUPPORTED))
                 }
             }
@@ -72,10 +94,10 @@ class FakeDaemon(
     private fun void(serial: Int) =
         send(ParcelOut().int(0).int(serial).int(0).int(4).int(0).int(0).int(0).int(0))
 
-    private fun general(serial: Int, cmd: Int, code: Int, data: ByteArray) =
+    private fun general(serial: Int, cmd: Int, code: Int, data: ByteArray?) =
         send(generalBody(ParcelOut().int(0).int(serial).int(0), cmd, code, data))
 
-    private fun generalBody(head: ParcelOut, cmd: Int, code: Int, data: ByteArray) =
+    private fun generalBody(head: ParcelOut, cmd: Int, code: Int, data: ByteArray?) =
         head.int(2).int(0).int(0).int(cmd).int(code).bytes(data).int(3).int(0)
 
     private fun send(parcel: ParcelOut) = write(toClient, parcel.toByteArray())
