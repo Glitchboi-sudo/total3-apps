@@ -18,7 +18,7 @@ done
 t3_require_device "$SERIAL" >&2
 ARGS=(-v threadtime)
 if [ -n "$PKG" ]; then
-  PID="$(adb -s "$SERIAL" shell pidof "$PKG" | tr -d '\r' | awk '{print $1}')"
+  PID="$(adb -s "$SERIAL" shell pidof "$PKG" | tr -d '\r' | awk '{print $1}' || true)"
   [ -n "$PID" ] || t3_die "$PKG is not running on $SERIAL. Launch it first (tools/install.sh --launch)."
   ARGS+=(--pid "$PID")
 fi
