@@ -12,8 +12,8 @@ android {
         // The only target is the Clip Total 3 running AOSP 15 (API 35); see docs/DEVICE.md.
         minSdk = 35
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = 2
+        versionName = "0.1.0"
     }
 
     // Signed with the house key when tools/build.sh provides it (docs/signing/README.md).
@@ -29,6 +29,8 @@ android {
         }
         buildTypes {
             getByName("debug") { signingConfig = signingConfigs.getByName("house") }
+            // The image installs the release build: a system app must not be debuggable.
+            getByName("release") { signingConfig = signingConfigs.getByName("house") }
         }
     }
 
@@ -36,4 +38,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // QR encoder only (no Android code, no scanner).
+    implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
 }

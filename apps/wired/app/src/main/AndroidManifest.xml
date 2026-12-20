@@ -5,9 +5,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
-    <!-- Granted only to an app the system image installs as privileged; requested so the probe
-         reports honestly what it holds. -->
+    <!-- Granted only to an app the system image installs as privileged. The image enforces its
+         privileged-permission list (ro.control_privapp_permissions=enforce): these two must match
+         that list exactly, so tell the firmware owner before adding or removing one. -->
     <uses-permission android:name="android.permission.TETHER_PRIVILEGED" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.OVERRIDE_WIFI_CONFIG" tools:ignore="ProtectedPermissions" />
 
