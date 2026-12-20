@@ -16,6 +16,23 @@ android {
         versionName = "0.0.1-probe"
     }
 
+    // The reader relay admits this app by package name and signing certificate, so debug builds
+    // use the stable key too when tools/build.sh provides it (docs/signing/README.md).
+    val houseKeystore = System.getenv("T3_KEYSTORE")
+    if (houseKeystore != null) {
+        signingConfigs {
+            create("house") {
+                storeFile = file(houseKeystore)
+                storePassword = System.getenv("T3_KEYSTORE_PASSWORD")
+                keyAlias = "total3apps"
+                keyPassword = System.getenv("T3_KEYSTORE_PASSWORD")
+            }
+        }
+        buildTypes {
+            getByName("debug") { signingConfig = signingConfigs.getByName("house") }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

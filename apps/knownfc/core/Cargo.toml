@@ -1,0 +1,21 @@
+[package]
+name = "knownfc-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "knowNFC's decoders built for Android, with a JNI bridge"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+# xixei.rs (shared HID framing) uses libc; same version line as knowNFC.
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
