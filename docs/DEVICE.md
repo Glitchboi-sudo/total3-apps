@@ -164,7 +164,13 @@ The unit now runs the image built with `--pos-app cc.iwakura.knownfc` (firmware 
   the Type A layout with other contents: type `0x42`, a 4-byte identifier, TLV `0x41` holding the
   12-byte ATQB (`50`, identifier, application data, protocol info) and TLV `0x42` ending in `0x80`,
   which is not a SAK. Treat every Type B card as ISO-DEP.
-- Not yet measured: the contact chip slot, non-ISO-DEP cards, an APDU read of a Type B card.
+- **A Type B card reads over APDUs**: the transit card above, 9 APDUs, complete capture.
+- **The contact chip slot works**: `ICC_SELECT_SLOT [00]`, `ICC_DETECT`, `ICC_OPEN` (13-byte ATR)
+  and 29 APDUs in 1.1 s for a payment card, complete capture. That chip has no usable
+  `1PAY.SYS.DDF01` directory, so its application was found by SELECT from a list of public AIDs.
+  posrelay does not touch `nfc_mode` on this path.
+- Not yet measured: `ICC_DETECT` with an empty slot followed by a contactless read is the normal
+  path and works, but the empty-slot code itself was not recorded; non-ISO-DEP cards.
 
 Things an app must get right, each learned from a failure on the unit:
 
