@@ -78,4 +78,40 @@ tools/build.sh apps/wired :app:testDebugUnitTest
 
 The image is built with a separate kit, not with this repository.
 
-<!-- KIT: filled in from the firmware owner's answers -->
+[total3-backup-kit](https://github.com/qwert1234-1/total3-backup-kit) backs up a unit, builds
+the AOSP 15 image and flashes it. Follow its own documentation (`README.md`,
+`docs/EVERY_UNIT.md`, `docs/NEW_UNIT_RUNBOOK.md`, `docs/HARD_RULES.md`): you need a backup of
+**your** unit first, because the manufacturer's daemon and libraries come out of it and are not
+redistributed. `posrelay` and its SELinux policy are part of the kit.
+
+**State on 2026-12-20:** the two build options these apps need are not in the kit's `main` branch
+yet. `--pos-app` is in an open pull request and `--priv-app` has not been published. Until they
+are merged there, this section describes what the build will look like, not something you can
+run from `main`.
+
+Admitting Sigint to the readers (the app is installed with adb; the image only learns its
+identity):
+
+```
+# the certificate as one line of hex DER (for the released APK it is docs/signing/total3apps-cert.hex)
+apksigner verify --print-certs-pem app.apk | sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' \
+  | openssl x509 -outform DER | od -An -tx1 | tr -d ' \n' > cert.hex
+
+./provision.sh build --unit <unit> --profile lab --carrier <carrier.json> \
+  --factory-arg=--pos-app --factory-arg=cc.iwakura.knownfc:cert.hex
+```
+
+Installing Wired as a privileged app (the build refuses an APK that is debuggable or whose
+privileged permissions differ from the list given):
+
+```
+./provision.sh build --unit <unit> --profile lab --carrier <carrier.json> \
+  --factory-arg=--priv-app \
+  --factory-arg='cc.iwakura.wired:wired.apk:android.permission.TETHER_PRIVILEGED,android.permission.OVERRIDE_WIFI_CONFIG:hiddenapi'
+```
+
+Then flash as the kit documents. Both options can be given in one build.
+
+Known limits: Wired cannot use the printer or the front display (it runs in the privileged-app
+domain, not the one admitted to the readers), and sending hotspot clients through a VPN needs a
+routing helper that the image does not have yet.
