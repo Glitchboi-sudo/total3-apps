@@ -159,7 +159,12 @@ The unit now runs the image built with `--pos-app cc.iwakura.knownfc` (firmware 
   `PICC_DETECT [1,0]` and 26 APDUs in about 7 s, and decoded as a complete capture.
 - **Front display works** from the app: about 30 ms per frame write to `/dev/xcspilcm` (≈ 12 fps
   with the app's pacing; 97 frames in 7.9 s).
-- Not yet measured: the printer, the contact chip slot, non-ISO-DEP cards.
+- **The printer works**: a 384x2419 receipt printed in 3.8 s (128 chunks, `print result: ok`).
+- A **Type B** card (a Mexico City transit card) is detected with mode 0. Its DETECT data uses
+  the Type A layout with other contents: type `0x42`, a 4-byte identifier, TLV `0x41` holding the
+  12-byte ATQB (`50`, identifier, application data, protocol info) and TLV `0x42` ending in `0x80`,
+  which is not a SAK. Treat every Type B card as ISO-DEP.
+- Not yet measured: the contact chip slot, non-ISO-DEP cards, an APDU read of a Type B card.
 
 Things an app must get right, each learned from a failure on the unit:
 
@@ -171,6 +176,10 @@ Things an app must get right, each learned from a failure on the unit:
   relay logs `connect /dev/socket/posild failed (Connection refused)` and retries by itself (4
   attempts, about 4 s). Retry a rejected connection with a pause, and avoid "is it reachable"
   probes right before the real connection.
+- **Every connection costs the next one a wait, even an empty one.** After a session ends the
+  daemon refuses connections for a while; the relay retries by itself (250, 500, 1000, 2000 ms…)
+  and greets the client only once it gets through, about 6 s in the worst case seen. Wait 20 s
+  for the greeting, and do not open the socket just to check access more than once per process.
 - **Hard links are denied to apps** (`avc: denied { link } … tclass=file`), in the app's own data
   directory too. Publish files with a rename.
 - posrelay logs `nfc_mode: open …/omnivision_tcm.0/nfc_mode failed: No such file or directory`

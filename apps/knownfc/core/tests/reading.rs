@@ -237,3 +237,19 @@ fn a_read_is_saved_as_a_backup_the_desktop_loader_opens() {
     let json = outcome_json(contact(&hex("3B6800"), &mut card), std::path::Path::new("/dev/null/backups"));
     assert!(json.contains("\"save_error\":\"") && json.contains("VISA DEBITO"), "{json}");
 }
+
+#[test]
+fn a_type_b_card_is_read_over_iso_dep_whatever_the_reader_puts_in_the_sak_field() {
+    // The shape the device reports for a Type B card: ATQB in the ATQA field and 0x80 as "SAK".
+    let mut card = script(|_| Ok(Some(vec![0x6A, 0x82])));
+    let (uid, atqb) = (hex("A1B2C3D4"), hex("50A1B2C3D411000011337173"));
+    let target = Target { kind: b'B', uid: &uid, atqa: &atqb, sak: Some(0x80), ats: &[] };
+    let capture = contactless(&target, &mut card).unwrap();
+    let meta = |key: &str| capture.meta.iter().find(|m| m.key == key).map(|m| m.value.as_str());
+    assert_eq!(meta("technology"), Some("NFC_B"));
+    assert_eq!(meta("protocol"), Some("ISO_DEP"));
+    assert_eq!(meta("sensb"), Some("A1B2C3D411000011337173"));
+    assert_eq!(meta("sak"), None);
+    // The transit applications were asked for.
+    assert!(card.asked.iter().any(|c| c.len() > 12 && &c[6..13] == b"TIC.ICA"));
+}

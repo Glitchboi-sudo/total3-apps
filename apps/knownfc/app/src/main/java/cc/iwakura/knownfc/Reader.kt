@@ -52,7 +52,9 @@ object Reader {
             val client = PosilClient(socket.inputStream, socket.outputStream)
             try {
                 try {
-                    client.start()
+                    // After any session the daemon refuses connections for some seconds and the
+                    // relay keeps retrying on its own (measured: up to about 6 s), so wait for it.
+                    client.start(greetingTimeoutMs = 20_000)
                 } catch (e: PosilException) {
                     if (e.reason != PosilException.Reason.REJECTED || ++attempt >= 4) throw e
                     Thread.sleep(400L * attempt)
@@ -66,13 +68,19 @@ object Reader {
         }
     }
 
-    /** Opens the relay socket and closes it at once; no request is written. */
-    fun relayAccess(): Access = try {
+    @Volatile private var access: Access? = null
+
+    /**
+     * Whether the relay socket lets this app in, checked once per process by opening the socket
+     * and closing it at once. Not repeated: every connection, even an empty one, makes the
+     * daemon refuse the next one for some seconds, which made a scan started right after it fail.
+     */
+    fun relayAccess(): Access = access ?: try {
         hangUp(connect())
         Access(true, "connected")
     } catch (e: Exception) {
         Access(false, e.message ?: e.toString())
-    }
+    }.also { access = it }
 
     fun standardNfc(context: Context): String {
         val feature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC)

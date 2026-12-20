@@ -216,11 +216,13 @@ pub fn contactless(target: &Target, card: &mut impl Card) -> Result<Capture, Str
     frames.meta("reader", READER);
     let type_b = target.kind == b'B';
     let protocol = match target.sak {
+        // A Type B card is selected over ISO 14443-4; the reader's "SAK" field means nothing for it.
+        _ if type_b => "ISO_DEP",
         // A chip that offers both ISO-DEP and MIFARE Classic is read by what this reader can do.
         Some(sak) if sak & 0x20 != 0 => "ISO_DEP",
         Some(sak) if sak & 0x08 != 0 => "MIFARE",
         Some(0x00) => "T2T",
-        None if type_b || !target.ats.is_empty() => "ISO_DEP",
+        None if !target.ats.is_empty() => "ISO_DEP",
         _ => "UNKNOWN",
     };
     frames.meta("technology", if type_b { "NFC_B" } else { "NFC_A" });
@@ -228,11 +230,22 @@ pub fn contactless(target: &Target, card: &mut impl Card) -> Result<Capture, Str
     if !target.uid.is_empty() {
         frames.meta("uid", &xixei::hex(target.uid));
     }
-    if !target.atqa.is_empty() {
-        frames.meta("atqa", &xixei::hex(target.atqa));
-    }
-    if let Some(sak) = target.sak {
-        frames.meta("sak", &xixei::hex(&[sak]));
+    if type_b {
+        // For Type B the reader hands the ATQB where a Type A card has its ATQA (measured:
+        // 12 bytes, 0x50, identifier, application data, protocol info). The desktop names the
+        // same answer without its first byte `sensb`.
+        if let [0x50, sensb @ ..] = target.atqa {
+            if sensb.len() == 11 {
+                frames.meta("sensb", &xixei::hex(sensb));
+            }
+        }
+    } else {
+        if !target.atqa.is_empty() {
+            frames.meta("atqa", &xixei::hex(target.atqa));
+        }
+        if let Some(sak) = target.sak {
+            frames.meta("sak", &xixei::hex(&[sak]));
+        }
     }
     if !target.ats.is_empty() && target.ats.len() <= 32 {
         frames.meta("ats", &xixei::hex(target.ats));
