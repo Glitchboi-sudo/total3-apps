@@ -1,0 +1,3 @@
+[submodule "third_party/knowNFC"]
+	path = third_party/knowNFC
+	url = https://github.com/psyrax/knowNFC.git

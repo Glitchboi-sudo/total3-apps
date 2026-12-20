@@ -2,13 +2,13 @@
 //! Android app needs on top: a presentation of a capture as plain sections and a JNI bridge.
 //!
 //! The desktop crate cannot be used as a dependency because it links GTK. Its library modules
-//! do not, so they are included by path. `KNOWNFC_SRC` (build.rs) checks that the checkout is
-//! where these paths expect it: `~/Code/knowNFC` next to this repository.
+//! do not, so they are included by path from the pinned submodule `third_party/knowNFC`;
+//! build.rs checks that it has been checked out.
 
 /// The desktop library modules. Declared inside an inline module whose directory is the desktop
 /// `src/`, so each file and its submodules (`backup/json.rs`) resolve as they do there; the
 /// re-export keeps their `crate::model`-style paths valid.
-#[path = "../../../../../knowNFC/src"]
+#[path = "../../../../third_party/knowNFC/src"]
 mod desktop {
     pub mod backup;
     pub mod device;

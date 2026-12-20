@@ -13,7 +13,13 @@ CRATE="$(cd "$1" && pwd)"; mkdir -p "$2"; OUT="$(cd "$2" && pwd)"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
 [ -x "$CARGO" ] || t3_die "cargo not found at $CARGO. Install rustup (https://rustup.rs) for this user."
 NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
-BIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+# The NDK ships one prebuilt toolchain per host system (the macOS one is universal).
+case "$(uname -s)" in
+  Darwin) NDK_HOST=darwin-x86_64 ;;
+  Linux) NDK_HOST=linux-x86_64 ;;
+  *) t3_die "no NDK toolchain known for $(uname -s). Build on macOS or Linux." ;;
+esac
+BIN="$NDK/toolchains/llvm/prebuilt/$NDK_HOST/bin"
 API=35
 [ -x "$BIN/aarch64-linux-android$API-clang" ] || t3_die "NDK $NDK_VERSION not found at $NDK. Run tools/setup.sh."
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android$API-clang"
