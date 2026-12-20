@@ -1,8 +1,26 @@
 # total3-apps
 
-Android apps for a Clip Total 3 terminal (Kozen K1352, MT6768) running AOSP.
+Android apps for a Clip Total 3 terminal (Kozen K1352, MT6768) running AOSP 15.
 
 - `apps/knownfc/`: knowNFC for Android. Other apps live in their own repos and reuse this base.
-- `shared/`: modules reused across apps (NFC access, house theme, device helpers).
-- `tools/`: idempotent scripts (SDK setup, build, adb install, logcat capture).
-- `docs/DEVICE.md`: measured facts about the device. `docs/APPS.md`: app index and status.
+- `docs/DEVICE.md`: measured facts about the device. Read it first: the card readers are not
+  standard Android NFC.
+- `docs/APPS.md`: app index, status, and how to start a new app from this base.
+- `tools/`: idempotent scripts shared by every app.
+- `shared/`: modules reused across apps (empty until two apps need the same code).
+
+## Tools
+
+| Script | What it does |
+|---|---|
+| `tools/setup.sh [--dry-run]` | Installs the pinned JDK (`~/Library/Java/JavaVirtualMachines`) and Android SDK (`~/Library/Android/sdk`), verifying checksums. Accepts the Android SDK licenses. |
+| `source tools/env.sh` | Exports `JAVA_HOME`, `ANDROID_HOME` and `PATH` for the pinned toolchain. |
+| `tools/build.sh <app-dir> [gradle args]` | Runs the app's Gradle wrapper (default `assembleDebug`). |
+| `tools/install.sh -s <serial> [--launch] [--dry-run] <apk>` | Installs on one device, printing who is in the foreground first. Never uninstalls. |
+| `tools/logcat.sh -s <serial> [-p <package>] [-t <seconds>]` | Saves logcat to `data/` (git-ignored). |
+
+Versions are pinned in `tools/versions.conf`. Google's SDK manager reports anonymous usage
+metrics by default; see its `--no-metrics` flag if that matters.
+
+Device access is `adb` only, always with an explicit serial. Card dumps and identifiers go in
+`data/`, which is git-ignored.

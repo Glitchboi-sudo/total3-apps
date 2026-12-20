@@ -1,3 +1,137 @@
-# Device facts
+# Device facts: Clip Total 3 (Kozen K1352) on AOSP 15
 
-Nothing measured yet. Record each fact with its date and the command that produced it.
+Everything here was measured on 2026-12-20 over `adb` on one unit running the "lab" AOSP image
+installed by `~/Code/total3-backup-kit`. Each fact names the command that produced it. `$S` is the
+unit's adb serial (`adb devices -l`); it is not written here because per-unit identifiers stay
+out of git. Re-measure after any image change and update the date.
+
+Read this first: **the device has no standard Android NFC.** An app cannot use `android.nfc`.
+All card readers sit behind the manufacturer's secure processor. See "Card readers".
+
+## Identity and platform
+
+| Fact | Value | Command |
+|---|---|---|
+| Vendor model | Kozen K1352, board `r2351_kozen_b1_payclip` | `adb -s $S shell getprop ro.product.vendor.model`, `ro.product.board` |
+| Model as apps see it | `AOSP on ARM64`, device `generic_arm64`, `Build.MANUFACTURER` = `unknown` | `getprop ro.product.model`; probe app |
+| SoC | MediaTek, `ro.board.platform=mt6768`, `ro.hardware=mt8786` | `getprop` |
+| Android | 15, API 35, security patch 2025-04-05 | `getprop ro.build.version.release`, `.sdk`, `.security_patch` |
+| System image | GSI `Android/aosp_arm64/generic_arm64:15/BP1A.250405.005.C1`, build type `user`, `ro.debuggable=1` | `getprop ro.build.fingerprint`, `ro.build.type` |
+| Vendor image | `Kozen/K1352/K1352:15/AP3A.240905.015.A2`, vendor API level 202404 | `getprop ro.vendor.build.fingerprint`, `ro.vendor.api_level` |
+| ABIs | `arm64-v8a, armeabi-v7a, armeabi` (zygote64_32) | `getprop ro.product.cpu.abilist` |
+| Lowest target SDK an APK may have | 28 | `getprop ro.build.version.min_supported_target_sdk` |
+| SELinux | Enforcing | `adb -s $S shell getenforce` |
+| adb shell identity | `uid=2000(shell)`, context `u:r:shell:s0` (no root unless `adb root` is used; this repo does not use it) | `adb -s $S shell id` |
+| Active slot | `_a` | `getprop ro.boot.slot_suffix` |
+
+## Hardware an app can use through standard Android APIs
+
+| Fact | Value | Command |
+|---|---|---|
+| Screen | 720 x 1600 px, 280 dpi (about 411 x 914 dp), 60 Hz, portrait | `wm size`, `wm density`, `dumpsys display` |
+| RAM | 3.9 GB total | `cat /proc/meminfo` |
+| Storage | `/data` 48 GB, 46 GB free | `df -h /data` |
+| Cameras | 2 (back and front), autofocus, flash | `dumpsys media.camera`, `pm list features` |
+| Radios | Wi-Fi, Bluetooth and BLE, cellular data (LTE), GPS | `pm list features` |
+| USB | host and accessory | `pm list features` |
+| Sensors | accelerometer, gyroscope, compass, light, proximity | `pm list features` |
+| WebView | `com.android.webview` present | `pm list packages` |
+| Google Play services | none (plain AOSP) | `pm list packages` |
+| Preinstalled extras | `com.clip.postest` ("POS Test", from the lab image) | `pm list packages -f` |
+
+The full feature list is the output of `adb -s $S shell pm list features`. It has **no**
+`android.hardware.nfc*` entry and no `android.hardware.fingerprint`.
+
+## Card readers and other payment peripherals
+
+### What does not exist
+
+| Check | Result | Command |
+|---|---|---|
+| NFC feature | absent | `pm list features \| grep -i nfc` prints nothing |
+| NFC system service | `Can't find service: nfc` | `adb -s $S shell dumpsys nfc` |
+| NFC HAL | none in `/vendor/bin/hw`, none in the VINTF manifests | `ls /vendor/bin/hw`, `grep -ri nfc /vendor/etc/vintf /odm/etc/vintf` |
+| From inside an app | `hasSystemFeature(FEATURE_NFC)` = false, `NfcAdapter.getDefaultAdapter()` = null | probe app (`apps/knownfc`, version `0.0.1-probe`), logcat tag `knownfc` |
+
+The package `com.android.nfc` exists only because the GSI ships it; with no HAL it never starts.
+`android.hardware.se.omapi.uicc` is the SIM secure element, not a card reader.
+
+### What exists: everything hangs off the secure processor ("SP")
+
+The readers are wired to a separate secure microcontroller, not to the Android SoC. Android talks
+to it over a serial line.
+
+```
+card readers, printer, PIN pad
+        |
+   secure processor (SP)
+        | /dev/ttyS1, 921600 baud
+   xc-posild   (manufacturer daemon, root, context u:r:xc-posild:s0; serves root/system/radio only)
+        | /dev/socket/posild
+   posrelay    (from the lab image, uid system; one client at a time)
+        | /dev/socket/posrelay
+   com.clip.postest   (the only app allowed today)
+```
+
+Evidence: `getprop posild.libargs` = `-d /dev/ttyS1 -c /sys/devices/platform/sp_pay/pay_rst`;
+`getprop persist.sys.posil.sp.baudrate` = `921600`; `ps -A -Z | grep -E 'posild|posrelay'`;
+`cat /system/etc/init/posrelay.rc`; `cat /proc/net/unix | grep pos`.
+
+The protocol between an app and the daemon ("POSIL") is documented by the firmware project in
+`~/Code/total3-backup-kit/sources/posrelay/README.md` and implemented in Java in
+`~/Code/total3-backup-kit/sources/app/src/com/clip/postest/posil/`. That repo is read-only for
+app sessions. The table below is taken from those sources; the firmware runbook
+(`docs/EVERY_UNIT.md`, step E2) says print, chip, swipe, tap and front display were each
+exercised on the unit with the POS Test app. **None of them has been exercised by this repo yet.**
+
+| Peripheral | POSIL commands | What it gives an app |
+|---|---|---|
+| Contactless reader ("PICC") | 64 open, 65 detect, 66 APDU, 67 remove, 68 close | ISO 14443 Type A and Type B detection: UID, ATQA, SAK, ATS. Then ISO-DEP command/response APDUs. Detect is polled about once a second. |
+| Chip reader, contact ("ICC") | 96 detect, 97 open (returns the ATR), 98 APDU, 99 close, 100 select slot | ISO 7816 APDUs to the card in the customer slot (slot 0). Slots 1..N are SAM sockets; how many are fitted is unknown. |
+| Magnetic stripe ("MSR") | 33 open, 34 close, 35 get data; event 4129 on swipe | Tracks 1 to 3 as text. The firmware project's rule: track data is always masked and never logged. Three status LEDs (`red_msr`, `green_msr`, `blue_msr`). |
+| Thermal printer | 48 check, 49 set parameters, 50 print, 51 feed | 384 dots wide, 1 bit per pixel raster, sent in chunks of at most 20 lines. |
+| Front (customer) display | none: written directly to `/dev/xcspilcm` | ST77921 panel, 172 x 378, RGB565 big-endian, one 130032-byte write per frame. |
+| PIN pad ("PED") and keys | blocked | `posrelay` refuses these commands. Out of scope for every app. |
+
+Not known yet, to be measured once an app of ours is allowed through:
+
+- Whether the contactless reader can send raw (non ISO-DEP) frames. Without them, MIFARE Classic
+  sectors, Type 2 tags (Ultralight, NTAG) and FeliCa (Suica) can be detected but not read. The
+  manufacturer's detect call accepts more modes (`10`-`13`, `20`-`23`) than the ones verified
+  (`0`, `1`, `A`, `B`); what they select is undocumented.
+- Whether the reader detects Type B and FeliCa cards in practice.
+
+### Why an ordinary app cannot reach the readers today
+
+Three gates, all in the system image. Changing any of them is a firmware change, which belongs to
+the owner of `total3-backup-kit`, not to app sessions.
+
+| Gate | Current value | Command |
+|---|---|---|
+| Relay allow-list | only `com.clip.postest` | `adb -s $S shell cat /system/etc/posrelay.allow` |
+| SELinux app domain | `user=_app seinfo=posclient name=com.clip.postest domain=pos_client_app` (package name **and** signing certificate must match) | `grep -n pos_client /system/etc/selinux/plat_seapp_contexts` |
+| Fallback for untrusted apps | not installed | `grep -ci 'untrusted.*posrelay' /system/etc/selinux/mapping/202404.compat.cil` prints 0 |
+
+Measured from an ordinary app (`cc.iwakura.knownfc`, domain `untrusted_app`), which only opened
+the socket and closed it:
+
+```
+I/knownfc: feature android.hardware.nfc: false
+I/knownfc: NfcAdapter.getDefaultAdapter: null (no NFC service)
+I/knownfc: posrelay socket: refused: Permission denied
+avc: denied { write } for name="posrelay" scontext=u:r:untrusted_app:s0:c119,c256,c512,c768
+     tcontext=u:object_r:posrelay_socket:s0 tclass=sock_file permissive=0 app=cc.iwakura.knownfc
+```
+
+Reproduce: `tools/build.sh apps/knownfc`, then
+`tools/install.sh -s $S --launch apps/knownfc/app/build/outputs/apk/debug/app-debug.apk`, then
+`adb -s $S logcat -d | grep -E 'knownfc|avc:.*posrelay'`.
+
+## Rules for every app session
+
+- One device, shared. Check who is on screen before installing or launching
+  (`tools/install.sh` prints the foreground package). Do not uninstall other sessions' apps.
+- Always pass the serial (`-s`). Other Android devices on the host belong to other agents.
+- `adb` only: no `adb root`, no `remount`, no reboot into special modes, no flashing.
+- `posrelay` serves one client at a time and closes a second one at once. Two apps cannot use the
+  readers together; close the session when the app leaves the foreground.

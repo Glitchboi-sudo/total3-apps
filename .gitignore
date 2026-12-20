@@ -11,3 +11,4 @@ local.properties
 *.keystore
 data/
 .claude/settings.local.json
+.kotlin/
