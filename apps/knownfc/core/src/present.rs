@@ -165,7 +165,7 @@ pub fn card(capture: &Capture) -> Card {
     }
 }
 
-fn quote(text: &str, out: &mut String) {
+pub(crate) fn quote(text: &str, out: &mut String) {
     out.push('"');
     for c in text.chars() {
         match c {

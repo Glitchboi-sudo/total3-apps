@@ -171,7 +171,7 @@ class MainActivity : Activity() {
             (saved.isNotEmpty() && File(saved).readText().contains(fullNumber))
         val zeroed = handedOver.all { answer -> answer.all { it == 0.toByte() } }
         Log.i(TAG, "selftest: title=${json.optString("title")} apdus=${handedOver.size} saved=${saved.isNotEmpty()} " +
-            "numberTruncated=${!leaked} answersZeroed=$zeroed")
+            "numberTruncated=${!leaked} answersZeroed=$zeroed saveError=${json.optString("save_error")}")
         showCard(json)
         content.addView(note("Autoprueba con una tarjeta inventada: no viene del lector."), 1)
     }

@@ -145,3 +145,33 @@ Sigint 0.3.0 (`untrusted_app`) tried both on the current image; both are refused
 
 Both open once the image puts the app in the `pos_client_app` domain. Code that is ready for that
 day: `shared/posil` (POSIL client, printer job, front display frame packing; `./gradlew :posil:testDebugUnitTest`).
+
+## With the image that admits an app (measured 2026-12-20, after the reflash)
+
+The unit now runs the image built with `--pos-app cc.iwakura.knownfc` (firmware project, branch
+`pos-apps`). Measured with Sigint 0.4.0, `targetSdk` 35, signed with the stable key:
+
+- `adb -s $S shell ps -AZ | grep knownfc` → `u:r:pos_client_app:s0:c120,c256,c512,c768`. The
+  domain applies with `targetSdk` 35; no need to lower it.
+- The relay accepts the app: logcat `posrelay: client uid … (cc.iwakura.knownfc) accepted`,
+  `posild: connected, POSIL version 4`, `SP state 3`.
+- **Contactless reading works.** A payment card was read end to end through `PICC_OPEN`,
+  `PICC_DETECT [1,0]` and 26 APDUs in about 7 s, and decoded as a complete capture.
+- **Front display works** from the app: about 30 ms per frame write to `/dev/xcspilcm` (≈ 12 fps
+  with the app's pacing; 97 frames in 7.9 s).
+- Not yet measured: the printer, the contact chip slot, non-ISO-DEP cards.
+
+Things an app must get right, each learned from a failure on the unit:
+
+- **Hang up with `shutdownInput()` and `shutdownOutput()` before `close()`.** A plain
+  `LocalSocket.close()` while another thread is blocked reading does not release the descriptor;
+  the relay keeps the session and answers `busy: rejecting` to the same app's next connection.
+- **Do not reconnect within about 100 ms of closing.** The daemon resets the new connection
+  (`posrelay: recv from posild: Connection reset by peer`), and for a few seconds after that the
+  relay logs `connect /dev/socket/posild failed (Connection refused)` and retries by itself (4
+  attempts, about 4 s). Retry a rejected connection with a pause, and avoid "is it reachable"
+  probes right before the real connection.
+- **Hard links are denied to apps** (`avc: denied { link } … tclass=file`), in the app's own data
+  directory too. Publish files with a rename.
+- posrelay logs `nfc_mode: open …/omnivision_tcm.0/nfc_mode failed: No such file or directory`
+  before `PICCARD_OPEN` on this unit. The read worked regardless; reported to the firmware owner.

@@ -6,7 +6,7 @@
 use crate::isodep::{self, Card};
 use crate::model::Capture;
 use crate::xixei::{self, Frames};
-use crate::{backup, emv, present, protocol};
+use crate::{emv, present, protocol, store};
 use std::io;
 use std::path::Path;
 
@@ -269,7 +269,7 @@ pub fn outcome_json(capture: Result<Capture, String>, directory: &Path) -> Strin
         Ok(capture) => capture,
         Err(error) => return present::error_json(&format!("La lectura no se pudo interpretar: {error}")),
     };
-    let saved = backup::save_capture(&capture, directory)
+    let saved = store::save(&capture, directory)
         .map(|path| path.to_string_lossy().into_owned())
         .map_err(|error| error.to_string());
     present::reading_json(&capture, saved.as_ref().map(String::as_str).map_err(String::as_str))

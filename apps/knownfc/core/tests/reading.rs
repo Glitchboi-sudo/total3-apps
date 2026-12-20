@@ -221,8 +221,16 @@ fn a_read_is_saved_as_a_backup_the_desktop_loader_opens() {
     let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(!text.contains(NUMBER));
+    assert!(file.file_name().unwrap().to_str().unwrap().starts_with("capture-"));
     let loaded = knownfc_core::backup::load_capture(&file).unwrap();
     assert_eq!(present(&loaded).title, "VISA DEBITO");
+    // The desktop loader gets back exactly what was read, and no temporary file is left behind.
+    assert_eq!(loaded, contact(&hex("3B6800"), &mut card).unwrap());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    // A second save in the same second takes the next name instead of replacing the first.
+    let again = knownfc_core::store::save(&loaded, &dir).unwrap();
+    let third = knownfc_core::store::save(&loaded, &dir).unwrap();
+    assert!(again != third && again != file && std::fs::read_dir(&dir).unwrap().count() == 3);
     let _ = std::fs::remove_dir_all(&dir);
 
     // An unwritable place is reported, and the card is still shown.

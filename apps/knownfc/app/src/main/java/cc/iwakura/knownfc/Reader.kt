@@ -24,9 +24,51 @@ object Reader {
         connect(LocalSocketAddress(RELAY_SOCKET, LocalSocketAddress.Namespace.RESERVED))
     }
 
+    /**
+     * Closes a relay socket so the relay sees it at once. A plain close does not interrupt the
+     * client's reader thread, blocked in a read, and the descriptor then stays open: the relay
+     * kept the session and answered "busy" to this app's next connection (measured).
+     */
+    private fun hangUp(socket: LocalSocket) {
+        try { socket.shutdownInput() } catch (_: IOException) {}
+        try { socket.shutdownOutput() } catch (_: IOException) {}
+        try { socket.close() } catch (_: IOException) {}
+    }
+
+    /**
+     * Connects, waits until the secure processor is ready, runs [block] and hangs up. The daemon
+     * behind the relay resets a connection made while it is still tearing down the previous one
+     * (measured: a connect within 100 ms of a close fails with "connection reset"), so a
+     * rejection is retried a few times.
+     */
+    private fun <T> withClient(block: (PosilClient) -> T): T {
+        var attempt = 0
+        while (true) {
+            val socket = try {
+                connect()
+            } catch (e: IOException) {
+                throw PosilException(PosilException.Reason.REJECTED, "no access to the relay socket: ${e.message}")
+            }
+            val client = PosilClient(socket.inputStream, socket.outputStream)
+            try {
+                try {
+                    client.start()
+                } catch (e: PosilException) {
+                    if (e.reason != PosilException.Reason.REJECTED || ++attempt >= 4) throw e
+                    Thread.sleep(400L * attempt)
+                    continue
+                }
+                return block(client)
+            } finally {
+                hangUp(socket)
+                client.close()
+            }
+        }
+    }
+
     /** Opens the relay socket and closes it at once; no request is written. */
     fun relayAccess(): Access = try {
-        connect().close()
+        hangUp(connect())
         Access(true, "connected")
     } catch (e: Exception) {
         Access(false, e.message ?: e.toString())
@@ -57,14 +99,8 @@ object Reader {
         onStage: (Stage) -> Unit,
         onCommand: (ByteArray) -> Unit,
     ): Scan {
-        val socket = try {
-            connect()
-        } catch (e: IOException) {
-            return Scan(null, "Sin acceso al lector. La imagen del sistema todavía no admite esta app (${e.message}).")
-        }
         return try {
-            PosilClient(socket.inputStream, socket.outputStream).use { client ->
-                client.start()
+            withClient { client ->
                 val chip = Icc.readIfPresent(client) { atr, channel ->
                     onStage(Stage.FOUND)
                     onStage(Stage.READING)
@@ -98,8 +134,6 @@ object Reader {
             })
         } catch (e: IOException) {
             Scan(null, "Se cortó la conexión con el lector: ${e.message}.")
-        } finally {
-            try { socket.close() } catch (_: IOException) {}
         }
     }
 
@@ -108,14 +142,8 @@ object Reader {
      * `null` on success, or a sentence for the user saying why nothing (or not everything) printed.
      */
     fun print(raster: ByteArray): String? {
-        val socket = try {
-            connect()
-        } catch (e: IOException) {
-            return "Sin acceso a la impresora. La imagen del sistema todavía no admite esta app (${e.message})."
-        }
         return try {
-            PosilClient(socket.inputStream, socket.outputStream).use { client ->
-                client.start()
+            withClient { client ->
                 Printer.print(client, raster)
             }
             null
@@ -137,8 +165,6 @@ object Reader {
             }
         } catch (e: IOException) {
             "Se cortó la conexión con la impresora: ${e.message}."
-        } finally {
-            try { socket.close() } catch (_: IOException) {}
         }
     }
 }
