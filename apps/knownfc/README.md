@@ -1,11 +1,11 @@
-# knowNFC for Android (Clip Total 3)
+# Sigint: knowNFC for Android (Clip Total 3)
 
 Android version of knowNFC (the desktop app in `~/Code/knowNFC`), built for one device: the Clip
 Total 3 (Kozen K1352) running AOSP 15. See `../../docs/DEVICE.md` for what that device offers.
 
 ## Status (2026-12-20)
 
-Version `0.1.0`.
+Version `0.1.1`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.
 
 - Opens knowNFC backups (and `nfcprobe` FeliCa dumps) and shows the same reports as the desktop
   app. The decoding is the desktop's Rust code, built as a native library (`core/`).

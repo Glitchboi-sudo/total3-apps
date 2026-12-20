@@ -43,7 +43,7 @@ class MainActivity : Activity() {
 
     private fun showHome() {
         content.removeAllViews()
-        content.addView(text("knowNFC", 26f, NEON, bold = true))
+        content.addView(text(getString(R.string.app_name), 26f, NEON, bold = true))
         content.addView(text("Clip Total 3", 13f, MUTED))
 
         val access = Reader.relayAccess()
