@@ -5,6 +5,7 @@ Android apps for a Clip Total 3 terminal (Kozen K1352, MT6768) running AOSP 15.
 - `apps/knownfc/`: knowNFC for Android. Other apps live in their own repos and reuse this base.
 - `docs/DEVICE.md`: measured facts about the device. Read it first: the card readers are not
   standard Android NFC.
+- `docs/signing/`: the signing identity shared by apps that need the card readers.
 - `docs/APPS.md`: app index, status, and how to start a new app from this base.
 - `tools/`: idempotent scripts shared by every app.
 - `shared/`: modules reused across apps (empty until two apps need the same code).
@@ -16,6 +17,7 @@ Android apps for a Clip Total 3 terminal (Kozen K1352, MT6768) running AOSP 15.
 | `tools/setup.sh [--dry-run]` | Installs the pinned JDK (`~/Library/Java/JavaVirtualMachines`) and Android SDK (`~/Library/Android/sdk`), verifying checksums. Accepts the Android SDK licenses. |
 | `source tools/env.sh` | Exports `JAVA_HOME`, `ANDROID_HOME` and `PATH` for the pinned toolchain. |
 | `tools/build.sh <app-dir> [gradle args]` | Runs the app's Gradle wrapper (default `assembleDebug`). |
+| `tools/build-rust.sh <crate-dir> <jniLibs-dir>` | Cross-compiles a Rust `cdylib` for arm64 with the pinned NDK. |
 | `tools/install.sh -s <serial> [--launch] [--dry-run] <apk>` | Installs on one device, printing who is in the foreground first. Never uninstalls. |
 | `tools/logcat.sh -s <serial> [-p <package>] [-t <seconds>]` | Saves logcat to `data/` (git-ignored). |
 

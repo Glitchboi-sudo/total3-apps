@@ -13,3 +13,4 @@ data/
 .claude/settings.local.json
 .kotlin/
 target/
+jniLibs/
