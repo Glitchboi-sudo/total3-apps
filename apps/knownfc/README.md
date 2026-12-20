@@ -3,6 +3,18 @@
 Android version of knowNFC (the desktop app in `~/Code/knowNFC`), built for one device: the Clip
 Total 3 (Kozen K1352) running AOSP 15. See `../../docs/DEVICE.md` for what that device offers.
 
+## Screens
+
+All four are from the device itself. The card is a made-up one the app's self-test generates
+(`--ez selftest true`); no real card appears in these images.
+
+<p>
+  <img src="../../docs/screenshots/home.png" width="200" alt="Home: reader status and the scan button">
+  <img src="../../docs/screenshots/scan.png" width="200" alt="Scan view while the reader waits for a card">
+  <img src="../../docs/screenshots/card.png" width="200" alt="A read card: payment details with the number truncated">
+  <img src="../../docs/screenshots/receipt.png" width="200" alt="Receipt preview before printing">
+</p>
+
 ## Status (2026-12-20)
 
 Version `0.4.0`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.

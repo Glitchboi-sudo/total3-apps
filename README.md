@@ -2,6 +2,18 @@
 
 Android apps for a Clip Total 3 terminal (Kozen K1352, MT6768) running AOSP 15.
 
+## Screens
+
+All four are from the device itself. The card is a made-up one the app's self-test generates
+(`--ez selftest true`); no real card appears in these images.
+
+<p>
+  <img src="docs/screenshots/home.png" width="200" alt="Home: reader status and the scan button">
+  <img src="docs/screenshots/scan.png" width="200" alt="Scan view while the reader waits for a card">
+  <img src="docs/screenshots/card.png" width="200" alt="A read card: payment details with the number truncated">
+  <img src="docs/screenshots/receipt.png" width="200" alt="Receipt preview before printing">
+</p>
+
 - `apps/knownfc/`: knowNFC for Android. Other apps live in their own repos and reuse this base.
 - `docs/DEVICE.md`: measured facts about the device. Read it first: the card readers are not
   standard Android NFC.

@@ -53,9 +53,9 @@ class MainActivity : Activity() {
         setContentView(root)
         showHome()
         intent?.getStringExtra(EXTRA_OPEN)?.let { showBackup(File(it)) }
+        if (intent?.getBooleanExtra(EXTRA_SELFTEST, false) == true) selfTest()
         if (intent?.getBooleanExtra(EXTRA_RECEIPT, false) == true) shownCard?.let { showReceipt(it) }
         if (intent?.getBooleanExtra(EXTRA_SCAN, false) == true) showScan(Reader.relayAccess().allowed)
-        if (intent?.getBooleanExtra(EXTRA_SELFTEST, false) == true) selfTest()
     }
 
     private fun backupsDir(): File = File(getExternalFilesDir(null), "backups").apply { mkdirs() }
