@@ -50,6 +50,13 @@ class MainActivity : Activity() {
             background = GridBackdrop(resources.displayMetrics.density)
             addView(ScrollView(this@MainActivity).apply { addView(content) })
         }
+        // The app draws under the system bars; keep the end of every screen above the navigation buttons.
+        content.setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+            view.setPadding(dp(16), dp(20) + bars.top, dp(16), dp(40) + bars.bottom)
+            insets
+        }
+        content.clipToPadding = false
         setContentView(root)
         showHome()
         intent?.getStringExtra(EXTRA_OPEN)?.let { showBackup(File(it)) }

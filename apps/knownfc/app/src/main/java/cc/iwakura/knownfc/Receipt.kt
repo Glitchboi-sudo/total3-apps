@@ -131,13 +131,16 @@ class Receipt(private val context: Context) {
         gap(8f)
         text(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date()), mono, Layout.Alignment.ALIGN_CENTER)
         text("$appName v$version", small, Layout.Alignment.ALIGN_CENTER)
-        gap(12f)
+        // Blank paper after the last line, so it clears the tear bar together with the printer's own feed.
+        gap(BOTTOM_MARGIN)
         return Bitmap.createBitmap(bitmap, 0, 0, width, y.toInt().coerceIn(1, MAX_HEIGHT))
     }
 
     companion object {
         /** About 37 cm of paper at 8 dots per millimetre. */
         const val MAX_HEIGHT = 3000
+        /** In dots, 8 per millimetre: 20 mm. */
+        const val BOTTOM_MARGIN = 160f
 
         /** The receipt as printer lines (48 bytes each). */
         fun raster(receipt: Bitmap): ByteArray {
