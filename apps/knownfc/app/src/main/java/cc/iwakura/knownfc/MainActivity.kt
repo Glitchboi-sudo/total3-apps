@@ -2,11 +2,13 @@ package cc.iwakura.knownfc
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -17,6 +19,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /**
  * Shows whether the device's reader is reachable and opens knowNFC backups. Reading a card
@@ -24,7 +27,13 @@ import java.util.Locale
  */
 class MainActivity : Activity() {
     private lateinit var content: LinearLayout
+    private lateinit var root: FrameLayout
+    private var scan: ScanView? = null
+    private var front: FrontDisplay? = null
     private var onHome = true
+    /** The card on screen, kept so the receipt view can return to it. */
+    private var shownCard: JSONObject? = null
+    private var printing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,12 +43,15 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(44), dp(16), dp(28))
         }
-        setContentView(FrameLayout(this).apply {
+        root = FrameLayout(this).apply {
             background = GridBackdrop(resources.displayMetrics.density)
             addView(ScrollView(this@MainActivity).apply { addView(content) })
-        })
+        }
+        setContentView(root)
         showHome()
         intent?.getStringExtra(EXTRA_OPEN)?.let { showBackup(File(it)) }
+        if (intent?.getBooleanExtra(EXTRA_RECEIPT, false) == true) shownCard?.let { showReceipt(it) }
+        if (intent?.getBooleanExtra(EXTRA_SCAN, false) == true) showScan(Reader.relayAccess().allowed)
     }
 
     private fun backupsDir(): File = File(getExternalFilesDir(null), "backups").apply { mkdirs() }
@@ -67,6 +79,8 @@ class MainActivity : Activity() {
             ).pad(top = 6))
         }, below(22))
 
+        content.addView(button("ESCANEAR TARJETA", filled = true) { showScan(access.allowed) }, below(14))
+
         val files = backupsDir().listFiles { f -> f.isFile && f.name.endsWith(".json") }
             ?.sortedByDescending { it.name }.orEmpty()
         content.addView(header("RESPALDOS", Pulso.CYAN, files.size.toString().padStart(2, '0')), below(26))
@@ -75,17 +89,11 @@ class MainActivity : Activity() {
         }
         for (file in files) content.addView(backupRow(file), below(10))
 
-        content.addView(label("ABRIR ARCHIVO", 15f, Pulso.VOID, Weight.BOLD, 0.14f).apply {
-            background = CutPlate(resources.displayMetrics.density, Pulso.NEON, Pulso.NEON, cut = 12f)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, dp(16))
-            isClickable = true
-            setOnClickListener {
-                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                }, PICK_FILE)
-            }
+        content.addView(button("ABRIR ARCHIVO", filled = false) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }, PICK_FILE)
         }, below(18))
 
         val version = packageManager.getPackageInfo(packageName, 0).versionName
@@ -147,16 +155,60 @@ class MainActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------------------------------ scan
+
+    /**
+     * The full-screen view shown while the reader works. Reading itself is not wired yet: without
+     * access the view runs as a demonstration and says so; with access it waits (next version).
+     */
+    private fun showScan(readerAllowed: Boolean) {
+        closeScan()
+        val view = ScanView(this).apply {
+            setBackgroundColor(Pulso.VOID)
+            demo = true
+            isClickable = true
+        }
+        scan = view
+        // The customer-facing display mirrors the scan while it lasts.
+        front = FrontDisplay(this) { view.phase }.also { it.start() }
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(label("‹ CANCELAR", 12f, Pulso.CYAN, Weight.MONO, 0.1f).apply {
+            tag = SCAN_CANCEL
+            setBackgroundColor(Pulso.VOID)
+            setPadding(dp(16), dp(48), dp(24), dp(14))
+            setOnClickListener { closeScan() }
+        }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        Log.i(TAG, "scan view shown: demo=true readerAllowed=$readerAllowed")
+    }
+
+    private fun closeScan() {
+        scan?.let { root.removeView(it) }
+        root.findViewWithTag<View>(SCAN_CANCEL)?.let { root.removeView(it) }
+        scan = null
+        front?.stop()
+        front = null
+    }
+
+    override fun onStop() {
+        super.onStop()
+        closeScan()
+    }
+
     // ------------------------------------------------------------------------------------ card
 
     private fun showBackup(file: File) {
         val json = describe(file)
         if (json == null) return showError("El núcleo no pudo leer el respaldo.")
         if (json.has("error")) return showError(json.getString("error"))
+        showCard(json)
+        Log.i(TAG, "shown backup: title=${json.getString("title")} sections=${json.getJSONArray("sections").length()}")
+    }
 
+    private fun showCard(json: JSONObject) {
         onHome = false
+        shownCard = json
         content.removeAllViews()
-        content.addView(backLink())
+        content.addView(backLink("RESPALDOS") { showHome() })
         // Titles read "Product · Network": the first part is the headline, the rest a tag under it.
         val title = json.getString("title").split(" · ", limit = 2)
         content.addView(label(title[0].uppercase(), 28f, Pulso.NEON, Weight.BOLD, 0.04f).also {
@@ -184,9 +236,62 @@ class MainActivity : Activity() {
             }.pad(top = 8))
         }, below(16))
 
+        content.addView(button("IMPRIMIR TICKET", filled = false) { showReceipt(json) }, below(12))
+
         val sections = json.getJSONArray("sections")
         for (i in 0 until sections.length()) addSection(sections.getJSONObject(i))
-        Log.i(TAG, "shown backup: title=${json.getString("title")} sections=${sections.length()}")
+    }
+
+    // --------------------------------------------------------------------------------- receipt
+
+    /** The receipt exactly as it would print, with the button that sends it to the printer. */
+    private fun showReceipt(card: JSONObject) {
+        onHome = false
+        val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        val receipt = Receipt(this).draw(card, getString(R.string.app_name), version)
+        content.removeAllViews()
+        content.addView(backLink("TARJETA") { showCard(card) })
+        content.addView(View(this).apply { tag = RECEIPT })
+        content.addView(label("TICKET", 28f, Pulso.NEON, Weight.BOLD, 0.1f).also {
+            Pulso.glitch(it, resources.displayMetrics.density)
+        })
+        content.addView(label("384 puntos · ${receipt.height} líneas · ${"%.1f".format(Locale.US, receipt.height / 80f)} cm de papel",
+            12f, Pulso.MUTED, Weight.MONO).pad(top = 8))
+
+        val status = label("", 14f, Pulso.TEXT)
+        val print = button("IMPRIMIR", filled = true) { startPrint(receipt, status) }
+        content.addView(print, below(16))
+        content.addView(status.pad(top = 12))
+
+        content.addView(header("VISTA PREVIA", Pulso.CYAN), below(22))
+        content.addView(ImageView(this).apply {
+            setImageBitmap(receipt)
+            adjustViewBounds = true
+            setBackgroundColor(android.graphics.Color.WHITE)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }, below(10))
+        Log.i(TAG, "receipt shown: ${receipt.width}x${receipt.height}")
+    }
+
+    private fun startPrint(receipt: Bitmap, status: TextView) {
+        if (printing) return
+        printing = true
+        status.setTextColor(Pulso.CYAN)
+        status.text = "Imprimiendo…"
+        thread(name = "print") {
+            val problem = try {
+                Reader.print(Receipt.raster(receipt))
+            } catch (e: Throwable) {
+                Log.e(TAG, "print crashed", e)
+                "La impresión falló: ${e.message}."
+            }
+            Log.i(TAG, "print result: ${problem ?: "ok"}")
+            runOnUiThread {
+                printing = false
+                status.setTextColor(if (problem == null) Pulso.CYAN else Pulso.AMBER)
+                status.text = problem ?: "Ticket impreso."
+            }
+        }
     }
 
     private fun addSection(section: JSONObject) {
@@ -258,7 +363,7 @@ class MainActivity : Activity() {
     private fun showError(message: String) {
         onHome = false
         content.removeAllViews()
-        content.addView(backLink())
+        content.addView(backLink("RESPALDOS") { showHome() })
         content.addView(label("ERROR", 26f, Pulso.DANGER, Weight.BOLD, 0.1f))
         content.addView(plate(Pulso.DANGER) {
             addView(header("NO SE PUDO ABRIR", Pulso.DANGER))
@@ -269,15 +374,33 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (onHome) super.onBackPressed() else showHome()
+        val card = shownCard
+        when {
+            scan != null -> closeScan()
+            onHome -> super.onBackPressed()
+            // From the receipt, back returns to the card it was made from.
+            card != null && content.findViewWithTag<View>(RECEIPT) != null -> showCard(card)
+            else -> showHome()
+        }
     }
 
     // --------------------------------------------------------------------------------- pieces
 
-    private fun backLink() = label("‹ RESPALDOS", 12f, Pulso.CYAN, Weight.MONO, 0.1f).apply {
+    private fun backLink(where: String, go: () -> Unit) = label("‹ $where", 12f, Pulso.CYAN, Weight.MONO, 0.1f).apply {
         setPadding(0, dp(4), dp(24), dp(18))
-        setOnClickListener { showHome() }
+        setOnClickListener { go() }
     }
+
+    /** A cut-corner button: filled in neon for the main action, outlined in cyan otherwise. */
+    private fun button(title: String, filled: Boolean, action: () -> Unit) =
+        label(title, 15f, if (filled) Pulso.VOID else Pulso.CYAN, Weight.BOLD, 0.14f).apply {
+            background = if (filled) CutPlate(resources.displayMetrics.density, Pulso.NEON, Pulso.NEON, cut = 12f)
+            else CutPlate(resources.displayMetrics.density, Pulso.PANEL, Pulso.CYAN, cut = 12f)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(16))
+            isClickable = true
+            setOnClickListener { action() }
+        }
 
     /** `// TITLE ─────── 03`: a section heading with a rule and an optional count. */
     private fun header(title: String, color: Int, count: String? = null): View = LinearLayout(this).apply {
@@ -316,7 +439,13 @@ class MainActivity : Activity() {
     private companion object {
         const val TAG = "knownfc"
         const val PICK_FILE = 1
+        const val RECEIPT = "receipt"
+        const val SCAN_CANCEL = "scan-cancel"
         /** Debug aid: `am start -n cc.iwakura.knownfc/.MainActivity --es open <path>`. */
         const val EXTRA_OPEN = "open"
+        /** Debug aid: with `--ez receipt true`, go straight to the receipt of the opened backup. */
+        const val EXTRA_RECEIPT = "receipt"
+        /** Debug aid: with `--ez scan true`, open the scan view. */
+        const val EXTRA_SCAN = "scan"
     }
 }

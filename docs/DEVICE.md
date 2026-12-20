@@ -135,3 +135,13 @@ Reproduce: `tools/build.sh apps/knownfc`, then
 - `adb` only: no `adb root`, no `remount`, no reboot into special modes, no flashing.
 - `posrelay` serves one client at a time and closes a second one at once. Two apps cannot use the
   readers together; close the session when the app leaves the foreground.
+
+## Front display and printer from an ordinary app (measured 2026-12-20)
+
+Sigint 0.3.0 (`untrusted_app`) tried both on the current image; both are refused by SELinux:
+
+- `/dev/xcspilcm` (front display): `open failed: EACCES`, `avc: denied { write } … tcontext=u:object_r:sublcm_device:s0 tclass=chr_file`. The node is mode 0666, so the gate is the policy alone.
+- `posrelay` (printer, card readers): `Permission denied`, as recorded above.
+
+Both open once the image puts the app in the `pos_client_app` domain. Code that is ready for that
+day: `shared/posil` (POSIL client, printer job, front display frame packing; `./gradlew :posil:testDebugUnitTest`).

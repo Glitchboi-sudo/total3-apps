@@ -14,3 +14,7 @@ dependencyResolutionManagement {
 }
 rootProject.name = "knownfc"
 include(":app")
+
+// Shared with the other Total 3 apps: the client for the device's printer and card readers.
+include(":posil")
+project(":posil").projectDir = file("../../shared/posil")
