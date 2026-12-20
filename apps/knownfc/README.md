@@ -5,7 +5,7 @@ Total 3 (Kozen K1352) running AOSP 15. See `../../docs/DEVICE.md` for what that 
 
 ## Status (2026-12-20)
 
-Version `0.1.1`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.
+Version `0.2.0`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.
 
 - Opens knowNFC backups (and `nfcprobe` FeliCa dumps) and shows the same reports as the desktop
   app. The decoding is the desktop's Rust code, built as a native library (`core/`).
@@ -13,12 +13,14 @@ Version `0.1.1`. The app is shown on the device as **Sigint** (user request, 202
   **the app cannot read a card yet**; that needs the image to admit this package and certificate
   (`../../docs/DEVICE.md`, `../../docs/signing/README.md`).
 
-Known issue: the transport movements table is the desktop's fixed-width text and wraps on the
-720 px screen.
+The look follows the desktop's "Pulso" palette with hard edges: cut-corner plates, a grid
+backdrop and the Chakra Petch typeface (bundled, SIL OFL 1.1, `licenses/ChakraPetch-OFL.txt`).
+The core hands the UI typed sections (`fields`, `pairs`, `ledger`, `notes`), so money movements
+are rows, not fixed-width text.
 
 ## Layout
 
-- `app/`: Kotlin UI (`MainActivity`), reader access check (`Reader`), JNI declarations (`Core`).
+- `app/`: Kotlin UI (`MainActivity`), look (`Pulso`), reader access check (`Reader`), JNI declarations (`Core`).
 - `core/`: Rust crate `knownfc-core`. It compiles knowNFC's library modules from the desktop
   checkout, which must be at `~/Code/knowNFC` (a sibling of this repository), without modifying
   it. `src/present.rs` turns a capture into sections; `src/android.rs` is the JNI bridge.

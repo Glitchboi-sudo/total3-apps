@@ -1,48 +1,90 @@
-//! A capture as a list of titled sections of label/value rows, serialized as JSON for the
-//! Android UI. All wording comes from the desktop modules so both apps say the same thing.
+//! A capture as a header and a list of titled sections, each with a layout the Android UI knows
+//! how to draw, serialized as JSON. All wording comes from the desktop modules so both apps say the same thing.
 
 use crate::model::Capture;
 use crate::ndef::DisplayContent;
 use crate::{backup, emv, movilidad, ndef, suica, view};
 use std::path::Path;
 
+/// How a section's rows are laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// `[label, value]`: a named value, label above value.
+    Fields,
+    /// `[label, value]`: a short name with its size or count on the same line.
+    Pairs,
+    /// `[what, when, amount, balance]`: one money movement. `amount` starts with `-` for a charge.
+    Ledger,
+    /// `[text]`: a sentence.
+    Notes,
+}
+
+impl Layout {
+    fn name(self) -> &'static str {
+        match self {
+            Layout::Fields => "fields",
+            Layout::Pairs => "pairs",
+            Layout::Ledger => "ledger",
+            Layout::Notes => "notes",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
     pub title: String,
-    /// Label and value. An empty label marks a row of preformatted text.
-    pub rows: Vec<(String, String)>,
+    pub layout: Layout,
+    pub rows: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub title: String,
+    /// Technology and protocol in words, such as `NFC-A · ISO 14443-A / ISO-DEP · ISO 14443-4`.
+    pub subtitle: String,
+    /// The identifier in spaced hex, when the capture has one.
+    pub uid: Option<String>,
     pub complete: bool,
     pub sections: Vec<Section>,
 }
 
-fn section(title: &str, rows: Vec<(String, String)>) -> Option<Section> {
-    (!rows.is_empty()).then(|| Section { title: title.to_owned(), rows })
+fn section(title: &str, layout: Layout, rows: Vec<Vec<String>>) -> Option<Section> {
+    (!rows.is_empty()).then(|| Section { title: title.to_owned(), layout, rows })
 }
 
-fn row(label: &str, value: impl Into<String>) -> (String, String) {
-    (label.to_owned(), value.into())
+fn pair(label: &str, value: impl Into<String>) -> Vec<String> {
+    vec![label.to_owned(), value.into()]
 }
+
+/// Metadata shown in the card's header instead of the technical list.
+const HEADER_KEYS: [&str; 3] = ["uid", "technology", "protocol"];
 
 pub fn card(capture: &Capture) -> Card {
+    let meta = |key: &str| capture.meta.iter().find(|m| m.key == key).map(|m| m.value.as_str());
     let mut sections = Vec::new();
 
-    sections.extend(section(
-        "Tarjeta",
-        capture.meta.iter().map(|m| (view::meta_label(&m.key), view::meta_value(&m.key, &m.value))).collect(),
-    ));
-
-    if let Some(text) = movilidad::summary(capture) {
-        sections.push(Section { title: "Transporte".into(), rows: vec![row("", text)] });
+    if let Some(transit) = movilidad::report(capture) {
+        sections.extend(section(
+            "Movimientos",
+            Layout::Ledger,
+            transit.movements.iter().map(|m| vec![
+                format!("{} · operación {}", m.name, m.number),
+                format!("{} {}", m.date_text(), m.time_text()),
+                movilidad::signed_pesos(m.amount),
+                format!("saldo {}", movilidad::pesos(m.balance)),
+            ]).collect(),
+        ));
+        if !transit.movements.is_empty() {
+            sections.extend(section("Sobre estos importes", Layout::Notes, vec![vec![
+                "Importes en pesos, tomando la unidad de la tarjeta como centavos. La hora es la del validador; la tarjeta no indica zona horaria ni estación.".to_owned(),
+            ]]));
+        }
+        sections.extend(section("Avisos de transporte", Layout::Notes, transit.issues.into_iter().map(|i| vec![i]).collect()));
     }
 
     if let Some(payment) = emv::report(capture) {
-        let mut rows = vec![row("Red", payment.network)];
-        let mut optional = |label: &str, value: Option<String>| rows.extend(value.map(|v| row(label, v)));
+        let mut rows = vec![pair("Red", payment.network)];
+        let mut optional = |label: &str, value: Option<String>| rows.extend(value.map(|v| pair(label, v)));
         optional("Producto", payment.label);
         optional("Número", payment.number);
         optional("Vence", payment.expires);
@@ -50,33 +92,52 @@ pub fn card(capture: &Capture) -> Card {
         optional("País", payment.country);
         optional("Intentos de PIN", payment.pin_tries.map(|n| n.to_string()));
         optional("Transacciones iniciadas", payment.transactions.map(|n| n.to_string()));
-        rows.push(row("AID", payment.aid));
-        for entry in payment.log {
-            let parts: Vec<String> = [entry.date, entry.time, entry.amount, entry.kind, entry.merchant]
-                .into_iter().flatten().collect();
-            rows.push(row("Historial", parts.join(" · ")));
-        }
-        sections.extend(section("Tarjeta de pago", rows));
+        rows.push(pair("AID", payment.aid));
+        sections.extend(section("Tarjeta de pago", Layout::Fields, rows));
+        sections.extend(section(
+            "Historial de la tarjeta",
+            Layout::Ledger,
+            payment.log.into_iter().map(|entry| vec![
+                [entry.kind, entry.merchant].into_iter().flatten().collect::<Vec<_>>().join(" · "),
+                [entry.date, entry.time].into_iter().flatten().collect::<Vec<_>>().join(" "),
+                entry.amount.unwrap_or_default(),
+                entry.outcome.unwrap_or_default().to_owned(),
+            ]).collect(),
+        ));
     }
 
     if let Some(transit) = suica::report(capture) {
         let mut rows = Vec::new();
-        rows.extend(transit.balance.map(|yen| row("Saldo", suica::yen(i32::from(yen)))));
-        rows.push(row("Operaciones guardadas", transit.history.len().to_string()));
-        rows.push(row("Pasos por torniquete", transit.gates.len().to_string()));
-        rows.extend(transit.warnings.into_iter().map(|w| row("Aviso", w)));
-        sections.extend(section("Suica", rows));
+        rows.extend(transit.balance.map(|yen| pair("Saldo", suica::yen(i32::from(yen)))));
+        rows.push(pair("Operaciones guardadas", transit.history.len().to_string()));
+        rows.push(pair("Pasos por torniquete", transit.gates.len().to_string()));
+        sections.extend(section("Suica", Layout::Fields, rows));
+        sections.extend(section("Avisos", Layout::Notes, transit.warnings.into_iter().map(|w| vec![w]).collect()));
     }
 
     let records = ndef::decode_capture_ndef(capture);
     sections.extend(section(
-        "Contenido NDEF",
+        "Contenido",
+        Layout::Fields,
         records.iter().map(|record| match &record.content {
-            DisplayContent::Text { language, text } => row(&format!("Texto ({language})"), text.clone()),
-            DisplayContent::Uri(uri) => row("Enlace", uri.clone()),
-            DisplayContent::Mime { media_type, payload } => row(media_type, format!("{} bytes", payload.len())),
-            DisplayContent::Raw => row("Registro sin interpretar", format!("{} bytes", record.raw.len())),
+            DisplayContent::Text { language, text } => pair(&format!("Texto ({language})"), text.clone()),
+            DisplayContent::Uri(uri) => pair("Enlace", uri.clone()),
+            DisplayContent::Mime { media_type, payload } => pair(media_type, format!("{} bytes", payload.len())),
+            DisplayContent::Raw => pair("Registro sin interpretar", format!("{} bytes", record.raw.len())),
         }).collect(),
+    ));
+
+    sections.extend(section(
+        "Lo que no se pudo leer",
+        Layout::Notes,
+        capture.issues.iter().map(|issue| vec![view::issue_text(issue)]).collect(),
+    ));
+
+    sections.extend(section(
+        "Datos técnicos",
+        Layout::Fields,
+        capture.meta.iter().filter(|m| !HEADER_KEYS.contains(&m.key.as_str()))
+            .map(|m| vec![view::meta_label(&m.key), view::meta_value(&m.key, &m.value)]).collect(),
     ));
 
     let mut sizes: Vec<(String, usize)> = Vec::new();
@@ -89,15 +150,19 @@ pub fn card(capture: &Capture) -> Card {
     }
     sections.extend(section(
         "Memoria leída",
-        sizes.into_iter().map(|(label, size)| (label, format!("{size} bytes"))).collect(),
+        Layout::Pairs,
+        sizes.into_iter().map(|(label, size)| vec![label, format!("{size} B")]).collect(),
     ));
 
-    sections.extend(section(
-        "Lo que no se pudo leer",
-        capture.issues.iter().map(|issue| row("", view::issue_text(issue))).collect(),
-    ));
-
-    Card { title: view::card_title(capture), complete: capture.complete, sections }
+    let subtitle: Vec<String> = ["technology", "protocol"].into_iter()
+        .filter_map(|key| meta(key).map(|value| view::meta_value(key, value))).collect();
+    Card {
+        title: view::card_title(capture),
+        subtitle: subtitle.join("  /  "),
+        uid: meta("uid").map(view::spaced_hex),
+        complete: capture.complete,
+        sections,
+    }
 }
 
 fn quote(text: &str, out: &mut String) {
@@ -120,18 +185,25 @@ impl Card {
     pub fn to_json(&self) -> String {
         let mut out = String::from("{\"title\":");
         quote(&self.title, &mut out);
+        out.push_str(",\"subtitle\":");
+        quote(&self.subtitle, &mut out);
+        if let Some(uid) = &self.uid {
+            out.push_str(",\"uid\":");
+            quote(uid, &mut out);
+        }
         out.push_str(&format!(",\"complete\":{},\"sections\":[", self.complete));
         for (i, section) in self.sections.iter().enumerate() {
             if i > 0 { out.push(','); }
             out.push_str("{\"title\":");
             quote(&section.title, &mut out);
-            out.push_str(",\"rows\":[");
-            for (j, (label, value)) in section.rows.iter().enumerate() {
+            out.push_str(&format!(",\"layout\":\"{}\",\"rows\":[", section.layout.name()));
+            for (j, row) in section.rows.iter().enumerate() {
                 if j > 0 { out.push(','); }
                 out.push('[');
-                quote(label, &mut out);
-                out.push(',');
-                quote(value, &mut out);
+                for (k, cell) in row.iter().enumerate() {
+                    if k > 0 { out.push(','); }
+                    quote(cell, &mut out);
+                }
                 out.push(']');
             }
             out.push_str("]}");

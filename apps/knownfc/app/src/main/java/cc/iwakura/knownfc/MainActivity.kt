@@ -2,19 +2,21 @@ package cc.iwakura.knownfc
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import cc.iwakura.knownfc.Pulso.Weight
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Shows whether the device's reader is reachable and opens knowNFC backups. Reading a card
@@ -22,18 +24,19 @@ import java.io.File
  */
 class MainActivity : Activity() {
     private lateinit var content: LinearLayout
+    private var onHome = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = VOID
-        window.navigationBarColor = VOID
+        window.statusBarColor = Pulso.VOID
+        window.navigationBarColor = Pulso.VOID
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(40), dp(16), dp(24))
+            setPadding(dp(16), dp(44), dp(16), dp(28))
         }
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(VOID)
-            addView(content)
+        setContentView(FrameLayout(this).apply {
+            background = GridBackdrop(resources.displayMetrics.density)
+            addView(ScrollView(this@MainActivity).apply { addView(content) })
         })
         showHome()
         intent?.getStringExtra(EXTRA_OPEN)?.let { showBackup(File(it)) }
@@ -41,47 +44,89 @@ class MainActivity : Activity() {
 
     private fun backupsDir(): File = File(getExternalFilesDir(null), "backups").apply { mkdirs() }
 
+    // ------------------------------------------------------------------------------------ home
+
     private fun showHome() {
+        onHome = true
         content.removeAllViews()
-        content.addView(text(getString(R.string.app_name), 26f, NEON, bold = true))
-        content.addView(text("Clip Total 3", 13f, MUTED))
+        content.addView(label(getString(R.string.app_name).uppercase(), 42f, Pulso.NEON, Weight.BOLD, 0.12f).also {
+            Pulso.glitch(it, resources.displayMetrics.density)
+        })
+        content.addView(label("// CLIP TOTAL 3 · LECTOR DE TARJETAS", 11f, Pulso.MUTED, Weight.MONO, 0.08f).pad(top = 6))
 
         val access = Reader.relayAccess()
-        val nfc = Reader.standardNfc(this)
-        Log.i(TAG, "relay allowed=${access.allowed} detail=${access.detail}; standard nfc $nfc")
-        content.addView(panel("Lector del aparato", listOf(
-            "" to if (access.allowed) "Disponible. La lectura de tarjetas llega en la siguiente versión."
-            else "Sin acceso al lector. La imagen del sistema todavía no admite esta app; por ahora solo se pueden abrir respaldos.",
-        ), if (access.allowed) CYAN else AMBER))
+        Log.i(TAG, "relay allowed=${access.allowed} detail=${access.detail}; standard nfc ${Reader.standardNfc(this)}")
+        val state = if (access.allowed) Pulso.CYAN else Pulso.AMBER
+        content.addView(plate(state) {
+            addView(header("LECTOR", state))
+            addView(label(if (access.allowed) "EN LÍNEA" else "SIN ACCESO", 24f, state, Weight.BOLD, 0.06f).pad(top = 10))
+            addView(label(
+                if (access.allowed) "El lector del aparato responde. La lectura de tarjetas llega en la siguiente versión."
+                else "La imagen del sistema todavía no admite esta app. Por ahora solo se pueden abrir respaldos.",
+                14f, Pulso.TEXT,
+            ).pad(top = 6))
+        }, below(22))
 
-        content.addView(text("Respaldos", 16f, TEXT, bold = true).apply { setPadding(0, dp(20), 0, dp(4)) })
-        val files = backupsDir().listFiles { f -> f.isFile && f.name.endsWith(".json") }?.sortedByDescending { it.lastModified() }.orEmpty()
+        val files = backupsDir().listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.sortedByDescending { it.name }.orEmpty()
+        content.addView(header("RESPALDOS", Pulso.CYAN, files.size.toString().padStart(2, '0')), below(26))
         if (files.isEmpty()) {
-            content.addView(text("No hay respaldos en el aparato.", 14f, MUTED))
+            content.addView(label("No hay respaldos en el aparato.", 14f, Pulso.MUTED).pad(top = 12))
         }
-        for (file in files) {
-            content.addView(Button(this).apply {
-                text = file.name
-                isAllCaps = false
-                setTextColor(TEXT)
-                background = box(RAISED, LINE)
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(12), dp(12), dp(12))
-                setOnClickListener { showBackup(file) }
-            }, spaced())
-        }
-        content.addView(Button(this).apply {
-            text = "Abrir archivo…"
-            isAllCaps = false
-            setTextColor(VOID)
-            background = box(NEON, NEON)
+        for (file in files) content.addView(backupRow(file), below(10))
+
+        content.addView(label("ABRIR ARCHIVO", 15f, Pulso.VOID, Weight.BOLD, 0.14f).apply {
+            background = CutPlate(resources.displayMetrics.density, Pulso.NEON, Pulso.NEON, cut = 12f)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(16))
+            isClickable = true
             setOnClickListener {
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
                 }, PICK_FILE)
             }
-        }, spaced())
+        }, below(18))
+
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
+        content.addView(label("v$version · núcleo knowNFC", 10f, Pulso.FAINT, Weight.MONO, 0.08f).apply {
+            gravity = Gravity.END
+        }.pad(top = 18))
+    }
+
+    /** One backup in the list: what card it is, its identifier and when it was saved. */
+    private fun backupRow(file: File): View {
+        val card = describe(file)
+        val broken = card == null || card.has("error")
+        val edge = if (broken) Pulso.DANGER else Pulso.LINE
+        return plate(null, edge, Pulso.RAISED) {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label(if (broken) "Archivo ilegible" else card!!.getString("title"), 16f,
+                    if (broken) Pulso.DANGER else Pulso.TEXT, Weight.SEMIBOLD))
+                val uid = card?.optString("uid").orEmpty()
+                addView(label(if (uid.isEmpty()) file.name else uid, 12f, Pulso.CYAN, Weight.MONO).pad(top = 5))
+                savedAt(file)?.let { addView(label(it, 11f, Pulso.MUTED, Weight.MONO).pad(top = 3)) }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(label("›", 26f, Pulso.NEON, Weight.BOLD))
+            isClickable = true
+            setOnClickListener { showBackup(file) }
+        }
+    }
+
+    /** Backups are named `capture-<unix seconds>-<uid>-<n>.json` by the core. */
+    private fun savedAt(file: File): String? {
+        val seconds = file.name.split('-').getOrNull(1)?.toLongOrNull() ?: return null
+        return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(seconds * 1000))
+    }
+
+    private fun describe(file: File): JSONObject? = try {
+        JSONObject(Core.describeBackup(file.absolutePath))
+    } catch (e: Throwable) {
+        Log.e(TAG, "core failed on ${file.name}", e)
+        null
     }
 
     @Deprecated("Deprecated in Java")
@@ -102,109 +147,176 @@ class MainActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------------------------------ card
+
     private fun showBackup(file: File) {
-        val json = try {
-            JSONObject(Core.describeBackup(file.absolutePath))
-        } catch (e: Throwable) {
-            Log.e(TAG, "core failed", e)
-            showError("El núcleo no pudo leer el respaldo: ${e.message}")
-            return
-        }
-        if (json.has("error")) {
-            showError(json.getString("error"))
-            return
-        }
+        val json = describe(file)
+        if (json == null) return showError("El núcleo no pudo leer el respaldo.")
+        if (json.has("error")) return showError(json.getString("error"))
+
+        onHome = false
         content.removeAllViews()
         content.addView(backLink())
-        content.addView(text(json.getString("title"), 22f, NEON, bold = true))
-        if (!json.getBoolean("complete")) {
-            content.addView(text("Lectura parcial", 13f, AMBER))
+        // Titles read "Product · Network": the first part is the headline, the rest a tag under it.
+        val title = json.getString("title").split(" · ", limit = 2)
+        content.addView(label(title[0].uppercase(), 28f, Pulso.NEON, Weight.BOLD, 0.04f).also {
+            Pulso.glitch(it, resources.displayMetrics.density)
+        })
+        title.getOrNull(1)?.let {
+            content.addView(label(it.uppercase(), 15f, Pulso.CYAN, Weight.SEMIBOLD, 0.22f).pad(top = 6))
         }
+        json.optString("subtitle").takeIf { it.isNotEmpty() }?.let {
+            content.addView(label(it, 12f, Pulso.MUTED, Weight.MONO).pad(top = 8))
+        }
+
+        val complete = json.getBoolean("complete")
+        val state = if (complete) Pulso.CYAN else Pulso.AMBER
+        content.addView(plate(state) {
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(label("UID", 11f, Pulso.MUTED, Weight.SEMIBOLD, 0.2f),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(label(if (complete) "■ LECTURA COMPLETA" else "▲ LECTURA PARCIAL", 10f, state, Weight.MONO, 0.08f))
+            })
+            addView(label(json.optString("uid").ifEmpty { "sin identificador" }, 19f, Pulso.TEXT, Weight.MONO).apply {
+                setTextIsSelectable(true)
+            }.pad(top = 8))
+        }, below(16))
+
         val sections = json.getJSONArray("sections")
-        for (i in 0 until sections.length()) {
-            val section = sections.getJSONObject(i)
-            val rows = section.getJSONArray("rows")
-            content.addView(panel(section.getString("title"), (0 until rows.length()).map {
-                rows.getJSONArray(it).getString(0) to rows.getJSONArray(it).getString(1)
-            }, LINE))
-        }
+        for (i in 0 until sections.length()) addSection(sections.getJSONObject(i))
         Log.i(TAG, "shown backup: title=${json.getString("title")} sections=${sections.length()}")
     }
 
+    private fun addSection(section: JSONObject) {
+        val rows = section.getJSONArray("rows")
+        val layout = section.getString("layout")
+        val count = if (layout == "ledger" || layout == "pairs") rows.length().toString().padStart(2, '0') else null
+        content.addView(header(section.getString("title").uppercase(), Pulso.CYAN, count), below(24))
+        when (layout) {
+            "notes" -> for (i in 0 until rows.length()) content.addView(note(rows.getJSONArray(i).getString(0)), below(10))
+            else -> content.addView(plate(null) {
+                for (i in 0 until rows.length()) {
+                    if (i > 0) addView(hairline(), below(10))
+                    val row = rows.getJSONArray(i)
+                    addView(when (layout) {
+                        "ledger" -> ledgerRow(row)
+                        "pairs" -> pairRow(row)
+                        else -> fieldRow(row)
+                    }, below(if (i > 0) 10 else 0))
+                }
+            }, below(10))
+        }
+    }
+
+    /** `[what, when, amount, balance]`: the movement on the left, the money on the right. */
+    private fun ledgerRow(row: JSONArray): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        val amount = row.getString(2)
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label(row.getString(0).ifEmpty { "Movimiento" }, 15f, Pulso.TEXT, Weight.SEMIBOLD))
+            addView(label(row.getString(1), 11f, Pulso.MUTED, Weight.MONO).pad(top = 4))
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            addView(label(amount, 19f, if (amount.startsWith("-")) Pulso.NEON else Pulso.CYAN, Weight.BOLD))
+            addView(label(row.getString(3), 11f, Pulso.MUTED, Weight.MONO).pad(top = 4))
+        })
+    }
+
+    /** `[label, value]` on one line, the value right-aligned. */
+    private fun pairRow(row: JSONArray): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(label(row.getString(0), 14f, Pulso.TEXT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(label(row.getString(1), 13f, Pulso.CYAN, Weight.MONO))
+    }
+
+    /** `[label, value]`, label above. Long hexadecimal values are set in the fixed-width face. */
+    private fun fieldRow(row: JSONArray): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        val value = row.getString(1)
+        val hex = value.length >= 8 && value.all { it.isDigit() || it in 'A'..'F' || it == ' ' }
+        addView(label(row.getString(0).uppercase(), 10f, Pulso.MUTED, Weight.SEMIBOLD, 0.16f))
+        addView(label(value, if (hex) 14f else 16f, Pulso.TEXT, if (hex) Weight.MONO else Weight.REGULAR).apply {
+            setTextIsSelectable(true)
+        }.pad(top = 5))
+    }
+
+    private fun note(text: String): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(View(context).apply { setBackgroundColor(Pulso.AMBER) },
+            LinearLayout.LayoutParams(dp(2), LinearLayout.LayoutParams.MATCH_PARENT))
+        addView(label(text, 13f, Pulso.MUTED).apply { setPadding(dp(12), dp(2), 0, dp(2)) })
+    }
+
     private fun showError(message: String) {
+        onHome = false
         content.removeAllViews()
         content.addView(backLink())
-        content.addView(panel("No se pudo abrir", listOf("" to message), DANGER))
+        content.addView(label("ERROR", 26f, Pulso.DANGER, Weight.BOLD, 0.1f))
+        content.addView(plate(Pulso.DANGER) {
+            addView(header("NO SE PUDO ABRIR", Pulso.DANGER))
+            addView(label(message, 15f, Pulso.TEXT).pad(top = 10))
+        }, below(16))
         Log.w(TAG, "error shown: $message")
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (content.getChildAt(0)?.tag == BACK) showHome() else super.onBackPressed()
+        if (onHome) super.onBackPressed() else showHome()
     }
 
-    private fun backLink() = text("‹ Respaldos", 15f, CYAN).apply {
-        tag = BACK
-        setPadding(0, 0, 0, dp(12))
+    // --------------------------------------------------------------------------------- pieces
+
+    private fun backLink() = label("‹ RESPALDOS", 12f, Pulso.CYAN, Weight.MONO, 0.1f).apply {
+        setPadding(0, dp(4), dp(24), dp(18))
         setOnClickListener { showHome() }
     }
 
-    /** A titled card of rows. A row with an empty label is preformatted text. */
-    private fun panel(title: String, rows: List<Pair<String, String>>, edge: Int): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = box(PANEL, edge)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            addView(text(title.uppercase(), 12f, MUTED, bold = true))
-            for ((label, value) in rows) {
-                if (label.isEmpty()) {
-                    addView(text(value, 13f, TEXT, mono = value.contains('\n')).apply { setPadding(0, dp(6), 0, 0) })
-                } else {
-                    addView(text(label, 12f, MUTED).apply { setPadding(0, dp(8), 0, 0) })
-                    addView(text(value, 15f, TEXT).apply { setTextIsSelectable(true) })
-                }
-            }
-            layoutParams = spaced()
-        }
-
-    private fun text(value: String, size: Float, color: Int, bold: Boolean = false, mono: Boolean = false) =
-        TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(color)
-            typeface = Typeface.create(if (mono) Typeface.MONOSPACE else Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
-            if (mono) setHorizontallyScrolling(false)
-        }
-
-    private fun box(fill: Int, edge: Int) = GradientDrawable().apply {
-        setColor(fill)
-        setStroke(dp(1), edge)
-        cornerRadius = dp(10).toFloat()
+    /** `// TITLE ─────── 03`: a section heading with a rule and an optional count. */
+    private fun header(title: String, color: Int, count: String? = null): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(label("// $title", 11f, color, Weight.MONO, 0.14f))
+        addView(View(context).apply { setBackgroundColor(Pulso.LINE) },
+            LinearLayout.LayoutParams(0, dp(1), 1f).apply { marginStart = dp(10); marginEnd = if (count != null) dp(10) else 0 })
+        if (count != null) addView(label(count, 11f, Pulso.MUTED, Weight.MONO))
     }
 
-    private fun spaced() = LinearLayout.LayoutParams(
+    private fun plate(accent: Int?, edge: Int = accent ?: Pulso.LINE, fill: Int = Pulso.PANEL, build: LinearLayout.() -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = CutPlate(resources.displayMetrics.density, fill, edge, accent)
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            build()
+        }
+
+    private fun hairline() = View(this).apply {
+        setBackgroundColor(Pulso.LINE_DIM)
+        minimumHeight = dp(1)
+    }
+
+    private fun label(value: String, size: Float, color: Int, weight: Weight = Weight.REGULAR, spacing: Float = 0f) =
+        Pulso.text(this, value, size, color, weight, spacing)
+
+    private fun TextView.pad(top: Int) = apply { setPadding(paddingLeft, dp(top), paddingRight, paddingBottom) }
+
+    private fun below(space: Int) = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-    ).apply { topMargin = dp(10) }
+    ).apply { topMargin = dp(space) }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private companion object {
         const val TAG = "knownfc"
         const val PICK_FILE = 1
-        const val BACK = "back"
         /** Debug aid: `am start -n cc.iwakura.knownfc/.MainActivity --es open <path>`. */
         const val EXTRA_OPEN = "open"
-
-        // The desktop app's "Pulso" palette (knowNFC src/pulso.css).
-        val VOID = Color.parseColor("#0a0c18")
-        val PANEL = Color.parseColor("#11142a")
-        val RAISED = Color.parseColor("#181c38")
-        val LINE = Color.parseColor("#2a2f52")
-        val TEXT = Color.parseColor("#eef1fb")
-        val MUTED = Color.parseColor("#7d84ad")
-        val NEON = Color.parseColor("#ff2f92")
-        val CYAN = Color.parseColor("#4fe3dc")
-        val AMBER = Color.parseColor("#e8a33d")
-        val DANGER = Color.parseColor("#ff4b4b")
     }
 }
