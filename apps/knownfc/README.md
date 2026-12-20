@@ -17,13 +17,12 @@ All four are from the device itself. The card is a made-up one the app's self-te
 
 ## Status (2026-12-20)
 
-Version `0.4.0`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.
+Version `0.5.0`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.
 
 - Opens knowNFC backups (and `nfcprobe` FeliCa dumps) and shows the same reports as the desktop
   app. The decoding is the desktop's Rust code, built as a native library (`core/`).
-- Reads a card with the device's own readers (**written and tested on the host only; not yet run
-  against the hardware**, because the system image on the unit did not admit the app when this
-  was written; see `../../docs/DEVICE.md`, `../../docs/signing/README.md`):
+- Reads a card with the device's own readers (the system image must admit the app; see
+  `../../docs/DEVICE.md`, `../../docs/signing/README.md`):
   - SCAN first checks the contact slot; with a chip inserted it reads the chip, otherwise it
     waits up to 30 s for a contactless card.
   - The reading is the desktop's `isodep::read` (NDEF Type 4, Movilidad Integrada, payment
@@ -35,6 +34,11 @@ Version `0.4.0`. The app is shown on the device as **Sigint** (user request, 202
     before anything is returned, shown or saved. Answers are never logged, and the arrays that
     carried them are zeroed.
   - Every read is saved as a knowNFC backup in the app's `backups/` folder.
+- Reads a magnetic stripe ("LEER BANDA") and shows the network, the truncated number, a
+  check-digit flag and which tracks came. A swipe is never saved, and nothing of the track is
+  logged; name and expiry are reported as "present, hidden".
+- Verified on the unit on 2026-12-20: contactless Type A and Type B, contact chip, magnetic
+  stripe, printing and the front display.
 - Without access to the reader the scan view runs as a labelled demonstration.
 
 The look follows the desktop's "Pulso" palette with hard edges: cut-corner plates, a grid

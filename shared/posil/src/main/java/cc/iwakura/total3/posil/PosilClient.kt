@@ -58,6 +58,13 @@ class PosilClient(input: InputStream, private val output: OutputStream) : Closea
     @Volatile private var failure: String? = null
     private var keepalive: Thread? = null
 
+    /**
+     * Track data of swipe events (4129) received while [collectSwipes] is set. Whoever takes an
+     * array out must zero it. Events that arrive outside a magstripe session are wiped unseen.
+     */
+    val swipes = LinkedBlockingQueue<ByteArray>()
+    @Volatile var collectSwipes = false
+
     /** Status words of the print result events (4146) received so far, in order. */
     val printResults = LinkedBlockingQueue<Int>()
 
@@ -96,6 +103,10 @@ class PosilClient(input: InputStream, private val output: OutputStream) : Closea
             Posil.EVENT_SP_STATE -> synchronized(stateLock) {
                 spState = event.body.state
                 stateLock.notifyAll()
+            }
+            Posil.EVENT_SWIPE -> event.body.data?.let { data ->
+                // An event without a status word (-1) also counts as a candidate swipe.
+                if (collectSwipes && (event.body.code == 0 || event.body.code == -1)) swipes.add(data) else data.fill(0)
             }
             Posil.EVENT_PRINT_RESULT -> printResults.add(event.body.code)
             // A command refused because PIN entry is active; for a print chunk it ends the job.

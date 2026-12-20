@@ -169,6 +169,10 @@ The unit now runs the image built with `--pos-app cc.iwakura.knownfc` (firmware 
   and 29 APDUs in 1.1 s for a payment card, complete capture. That chip has no usable
   `1PAY.SYS.DDF01` directory, so its application was found by SELECT from a list of public AIDs.
   posrelay does not touch `nfc_mode` on this path.
+- **The magnetic stripe reader works**: `MAGCARD_OPEN`, `MAGCARD_GET_DATA` polled every 2 s, and a
+  swipe arrived 4 s later with track 1 only (56 bytes; tracks 2 and 3 empty on that swipe), from
+  which the card number was parsed. Whether the data came by the poll or by event 4129 was not
+  recorded.
 - Not yet measured: `ICC_DETECT` with an empty slot followed by a contactless read is the normal
   path and works, but the empty-slot code itself was not recorded; non-ISO-DEP cards.
 

@@ -7,7 +7,7 @@ Modules any Total 3 app can include.
 Pure-Kotlin client for the device's peripherals, written from the firmware project's developer
 guide: the POSIL wire codec and session (`Posil`, `PosilClient`), the thermal printer job
 (`Printer`), the front display frame format (`FrontPanel`) and the card readers (`Picc`
-contactless, `Icc` contact chip, both at APDU level). No `android.*` types, so its tests
+contactless, `Icc` contact chip, both at APDU level; `Msr` magnetic stripe). No `android.*` types, so its tests
 run on the host. Commands are limited to an allow-list; PED, PIN and key commands are not in it.
 
 Include it from an app's `settings.gradle.kts`:
@@ -35,6 +35,11 @@ PosilClient(socket.inputStream, socket.outputStream).use { client ->
 `Apdu.refusal` blocks PIN, authentication and cryptogram commands before they leave. A card's
 answers can hold cardholder data: do not log them, and truncate card numbers before showing or
 storing anything. MIFARE and raw commands (69-75) are not on the allow-list.
+
+`Msr.read(client)` waits for a swipe and returns a `Msr.Summary`: the truncated number, digit
+count, check-digit flag and track lengths. The track never leaves the module: it is not turned
+into a `String`, and every array that held it is zeroed. Do not add a way around that; a swipe
+carries the full number, the name and the expiry date in clear text.
 
 Status: verified against the guide's byte-exact examples and an in-process fake daemon only.
 **Not yet run against the real hardware.**

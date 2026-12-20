@@ -56,6 +56,7 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra(EXTRA_SELFTEST, false) == true) selfTest()
         if (intent?.getBooleanExtra(EXTRA_RECEIPT, false) == true) shownCard?.let { showReceipt(it) }
         if (intent?.getBooleanExtra(EXTRA_SCAN, false) == true) showScan(Reader.relayAccess().allowed)
+        if (intent?.getBooleanExtra(EXTRA_SWIPE, false) == true) showSwipe()
     }
 
     private fun backupsDir(): File = File(getExternalFilesDir(null), "backups").apply { mkdirs() }
@@ -84,6 +85,7 @@ class MainActivity : Activity() {
         }, below(22))
 
         content.addView(button("ESCANEAR TARJETA", filled = true) { showScan(access.allowed) }, below(14))
+        if (access.allowed) content.addView(button("LEER BANDA", filled = false) { showSwipe() }, below(10))
 
         val files = backupsDir().listFiles { f -> f.isFile && f.name.endsWith(".json") }
             ?.sortedByDescending { it.name }.orEmpty()
@@ -183,10 +185,81 @@ class MainActivity : Activity() {
      * real read; without it the view runs as a demonstration and says so.
      */
     private fun showScan(readerAllowed: Boolean) {
+        val view = openScanView(demo = !readerAllowed)
+        Log.i(TAG, "scan view shown: demo=${!readerAllowed}")
+        if (readerAllowed) startScan(view)
+    }
+
+    /** The same view while the magnetic stripe reader waits for a swipe. */
+    private fun showSwipe() {
+        val view = openScanView(demo = false).apply {
+            searchingTitle = "DESLIZA LA TARJETA"
+            searchingLog = listOf("> lector de banda abierto", "> pistas 1 · 2 · 3", "> esperando deslizamiento…")
+        }
+        val cancelled = AtomicBoolean(false).also { scanCancelled = it }
+        thread(name = "swipe") {
+            val result = try {
+                Reader.swipe(cancelled = { cancelled.get() })
+            } catch (e: Throwable) {
+                Log.e(TAG, "swipe crashed", e)
+                Reader.Swipe(null, "La lectura falló: ${e.message}.")
+            }
+            // Lengths and flags only: never the number, not even truncated.
+            Log.i(TAG, "swipe result: ${result.problem ?: "${result.summary!!.lengthsOnly()} number=${result.summary.maskedNumber != null}"}")
+            view.progress = 1f
+            view.phase = if (result.problem == null) ScanView.Phase.DONE else ScanView.Phase.FAILED
+            if (cancelled.get()) return@thread
+            Thread.sleep(if (result.problem == null) 900 else 1400)
+            runOnUiThread {
+                if (cancelled.get() || scan !== view) return@runOnUiThread
+                closeScan()
+                if (result.problem != null) showError(result.problem, "NO SE PUDO LEER") else showCard(swipeCard(result.summary!!))
+            }
+        }
+    }
+
+    /** A swipe's summary in the card layout the core uses. A swipe is never saved as a backup. */
+    private fun swipeCard(summary: cc.iwakura.total3.posil.Msr.Summary): JSONObject {
+        val network = when (summary.leadingDigits) {
+            4 -> "Visa"
+            5, 2 -> "Mastercard"
+            3 -> "American Express / otras"
+            6 -> "Discover / UnionPay / otras"
+            else -> "Tarjeta"
+        }
+        fun row(label: String, value: String) = JSONArray().put(label).put(value)
+        val fields = JSONArray()
+        val number = summary.maskedNumber
+        if (number != null) {
+            fields.put(row("Número", number))
+            fields.put(row("Dígitos", summary.digitCount.toString()))
+            fields.put(row("Dígito verificador", if (summary.luhnValid) "correcto" else "incorrecto"))
+        } else {
+            fields.put(row("Número", "no se reconoció en la pista"))
+        }
+        fields.put(row("Nombre", if (summary.nameHidden) "presente, oculto" else "no viene en la banda"))
+        fields.put(row("Vencimiento", if (summary.expiryHidden) "presente, oculto" else "no se reconoció"))
+        val tracks = JSONArray()
+        summary.trackLengths.forEachIndexed { i, length ->
+            tracks.put(row("Pista ${i + 1}", if (length > 0) "$length B" else "vacía"))
+        }
+        val sections = JSONArray()
+            .put(JSONObject().put("title", "Banda magnética").put("layout", "fields").put("rows", fields))
+            .put(JSONObject().put("title", "Pistas leídas").put("layout", "pairs").put("rows", tracks))
+            .put(JSONObject().put("title", "Sobre esta lectura").put("layout", "notes").put("rows", JSONArray().put(JSONArray().put(
+                "La banda trae el número completo, el nombre y el vencimiento. Aquí solo se muestra el número recortado; la pista no se guarda ni se registra."))))
+        return JSONObject()
+            .put("title", if (number != null) "$network · Banda magnética" else "Banda magnética")
+            .put("subtitle", "Banda magnética  /  ISO 7811")
+            .put("complete", number != null)
+            .put("sections", sections)
+    }
+
+    private fun openScanView(demo: Boolean): ScanView {
         closeScan()
         val view = ScanView(this).apply {
             setBackgroundColor(Pulso.VOID)
-            demo = !readerAllowed
+            this.demo = demo
             isClickable = true
         }
         scan = view
@@ -199,8 +272,7 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(48), dp(24), dp(14))
             setOnClickListener { closeScan() }
         }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-        Log.i(TAG, "scan view shown: demo=${!readerAllowed}")
-        if (readerAllowed) startScan(view)
+        return view
     }
 
     private fun startScan(view: ScanView) {
@@ -522,6 +594,8 @@ class MainActivity : Activity() {
         const val EXTRA_RECEIPT = "receipt"
         /** Debug aid: with `--ez scan true`, open the scan view. */
         const val EXTRA_SCAN = "scan"
+        /** Debug aid: with `--ez swipe true`, open the magnetic stripe view. */
+        const val EXTRA_SWIPE = "swipe"
         /** Debug aid: with `--ez selftest true`, read a made-up chip through the core (no reader). */
         const val EXTRA_SELFTEST = "selftest"
     }

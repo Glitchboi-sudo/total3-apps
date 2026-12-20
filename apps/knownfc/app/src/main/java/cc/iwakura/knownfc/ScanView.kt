@@ -33,6 +33,13 @@ class ScanView(context: Context) : View(context) {
     }
 
     var demo = false
+
+    /** Replaces the title and the log lines of the SEARCHING phase, for readers other than the contactless one. */
+    var searchingTitle: String? = null
+    var searchingLog: List<String>? = null
+
+    private fun title() = searchingTitle?.takeIf { phase == Phase.SEARCHING } ?: phase.title
+    private fun log() = searchingLog?.takeIf { phase == Phase.SEARCHING } ?: phase.log
     var phase = Phase.SEARCHING
         set(value) {
             if (field != value) {
@@ -268,7 +275,7 @@ class ScanView(context: Context) : View(context) {
     private fun drawTitle(canvas: Canvas, cx: Float, y: Float, t: Float, accent: Int) {
         titlePaint.textSize = 26f * density
         titlePaint.textAlign = Paint.Align.CENTER
-        val text = phase.title
+        val text = title()
         val twitch = noise((t * 12).toInt(), 3)
         val jump = if (twitch > 232) (twitch - 232) * 0.5f * density else 0f
         titlePaint.color = if (accent == Pulso.NEON) Pulso.CYAN else Pulso.NEON
@@ -298,11 +305,12 @@ class ScanView(context: Context) : View(context) {
         val lineH = 20f * density
         var budget = (inPhase * 42f).toInt()
         val x = 28f * density
-        for ((i, line) in phase.log.withIndex()) {
+        val log = log()
+        for ((i, line) in log.withIndex()) {
             if (budget <= 0) break
             val shown = line.take(budget)
             budget -= line.length + 6
-            val last = budget <= 0 || i == phase.log.lastIndex
+            val last = budget <= 0 || i == log.lastIndex
             mono.color = if (last) Pulso.TEXT else Pulso.MUTED
             val y = top + i * lineH
             canvas.drawText(shown, x, y, mono)

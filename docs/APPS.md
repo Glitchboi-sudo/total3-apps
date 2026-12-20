@@ -5,7 +5,7 @@ session and reuses this base (`tools/`, `docs/DEVICE.md`, `shared/`).
 
 | App | Package | Repo | Session | Status |
 |---|---|---|---|---|
-| Sigint (knowNFC for Android) | `cc.iwakura.knownfc` | `apps/knownfc` in this repo | `total3apps` (Rachael) | 2026-12-20: `0.4.0` built, shown as "Sigint". Opens backups with the desktop decoders; contactless and contact-chip reading is written and host-tested but not yet run on the hardware (it needs the system image that admits the app in `posrelay`; see `docs/DEVICE.md`). |
+| Sigint (knowNFC for Android) | `cc.iwakura.knownfc` | `apps/knownfc` in this repo | `total3apps` (Rachael) | 2026-12-20: `0.5.0` installed on the unit, shown as "Sigint". Reads contactless cards (Type A and B), contact chips and magnetic stripes, prints a receipt and animates the front display, all verified on the unit; opens backups with the desktop decoders. |
 | POS Test | `com.clip.postest` | `~/Code/total3-backup-kit/sources/app` | firmware owner | Ships in the lab image. The only app allowed to use the readers today. Not ours. |
 
 ## Starting a new app from this base

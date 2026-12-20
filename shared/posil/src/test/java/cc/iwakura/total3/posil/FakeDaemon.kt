@@ -28,8 +28,15 @@ class FakeDaemon(
     private val atr: ByteArray? = byteArrayOf(0x3B, 0x68, 0x00, 0x00),
     /** The card: answer to a command APDU, or `null` for a status word that carries no data. */
     private val card: (ByteArray) -> ByteArray? = { null },
+    /** Status word and data of each MAGCARD_GET_DATA in turn; the last one repeats. */
+    private val swipes: List<Pair<Int, ByteArray?>> = listOf(Msr.CODE_NO_SWIPE to null),
+    /** Data of a 4129 event sent right after MAGCARD_OPEN, and of one sent after the first GET_DATA. */
+    private val swipeEcho: ByteArray? = null,
+    private val swipeEvent: ByteArray? = null,
+    private val magcardOpenError: Int = 0,
 ) {
     private var detectCount = 0
+    private var swipeCount = 0
 
     /** Every request received: command id and its argument bytes. */
     val received = mutableListOf<Pair<Int, ByteArray>>()
@@ -72,6 +79,16 @@ class FakeDaemon(
                         void(serial)
                         send(generalBody(ParcelOut().int(1).int(Posil.EVENT_PRINT_RESULT), cmd, printCodes[index] ?: 0, ByteArray(0)))
                     }
+                    Posil.MAGCARD_OPEN -> {
+                        if (magcardOpenError != 0) send(ParcelOut().int(0).int(serial).int(magcardOpenError)) else void(serial)
+                        swipeEcho?.let { send(generalBody(ParcelOut().int(1).int(Posil.EVENT_SWIPE), cmd, 0, it)) }
+                    }
+                    Posil.MAGCARD_GET_DATA -> {
+                        val (code, data) = swipes[minOf(swipeCount++, swipes.lastIndex)]
+                        general(serial, cmd, code, data)
+                        if (swipeCount == 1) swipeEvent?.let { send(generalBody(ParcelOut().int(1).int(Posil.EVENT_SWIPE), cmd, 0, it)) }
+                    }
+                    Posil.MAGCARD_CLOSE -> general(serial, cmd, 0, null)
                     Posil.PICC_OPEN -> general(serial, cmd, piccOpenCode, null)
                     Posil.PICC_CLOSE, Posil.PICC_REMOVE, Posil.ICC_SELECT_SLOT, Posil.ICC_CLOSE -> general(serial, cmd, 0, null)
                     Posil.PICC_DETECT -> {

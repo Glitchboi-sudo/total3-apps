@@ -11,6 +11,9 @@ object Posil {
     const val SP_POWER = 2
     const val SCREEN_STATE = 4
     const val SYS_GET_VERSION = 16
+    const val MAGCARD_OPEN = 33
+    const val MAGCARD_CLOSE = 34
+    const val MAGCARD_GET_DATA = 35
     const val PRINTER_CHECK = 48
     const val PRINTER_SET_PARAM = 49
     const val PRINTER_PRINT = 50
@@ -29,6 +32,8 @@ object Posil {
     const val EVENT_CONNECTED = 4096
     const val EVENT_SP_STATE = 4097
     const val EVENT_FAILED_IN_PIN = 4099
+    /** A swipe, or an echo after MAGCARD_OPEN. Its data is cardholder data: see [Msr]. */
+    const val EVENT_SWIPE = 4129
     const val EVENT_PRINT_RESULT = 4146
 
     const val SP_OFF = 0
@@ -43,6 +48,7 @@ object Posil {
     /** What a client built on this module may send. Extend deliberately; never add PED ids. */
     private val ALLOWED = setOf(
         GET_SP_STATUS, SP_POWER, SCREEN_STATE, SYS_GET_VERSION,
+        MAGCARD_OPEN, MAGCARD_CLOSE, MAGCARD_GET_DATA,
         PRINTER_CHECK, PRINTER_SET_PARAM, PRINTER_PRINT, PRINTER_CTRL_FEED,
         PICC_OPEN, PICC_DETECT, PICC_APDU, PICC_REMOVE, PICC_CLOSE,
         ICC_DETECT, ICC_OPEN, ICC_APDU, ICC_CLOSE, ICC_SELECT_SLOT,

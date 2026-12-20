@@ -6,6 +6,7 @@ import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.nfc.NfcAdapter
 import cc.iwakura.total3.posil.Icc
+import cc.iwakura.total3.posil.Msr
 import cc.iwakura.total3.posil.Picc
 import cc.iwakura.total3.posil.PosilClient
 import cc.iwakura.total3.posil.PosilException
@@ -143,6 +144,35 @@ object Reader {
         } catch (e: IOException) {
             Scan(null, "Se cortó la conexión con el lector: ${e.message}.")
         }
+    }
+
+    /** A swipe's summary, or a sentence for the user saying why there is none. */
+    class Swipe(val summary: Msr.Summary?, val problem: String?)
+
+    /**
+     * Waits up to [waitMs] for a card to be swiped through the magnetic stripe reader. Blocking:
+     * call it off the main thread. Only the summary leaves the reader module; the track itself
+     * is never logged, stored or returned.
+     */
+    fun swipe(waitMs: Long = 30_000, cancelled: () -> Boolean): Swipe = try {
+        Swipe(withClient { client -> Msr.read(client, waitMs = waitMs, cancelled = cancelled) }, null)
+    } catch (e: ReaderException) {
+        Swipe(null, when (e.problem) {
+            ReaderException.Problem.NO_CARD -> "No se detectó ningún deslizamiento. Pasa la tarjeta por la ranura de un solo movimiento y vuelve a intentar."
+            ReaderException.Problem.OPEN_FAILED -> "El lector de banda no se pudo abrir (${e.message}). Espera unos segundos y reintenta."
+            ReaderException.Problem.CANCELLED -> "Lectura cancelada."
+            else -> "El lector de banda falló: ${e.message}."
+        })
+    } catch (e: PosilException) {
+        Swipe(null, when (e.reason) {
+            PosilException.Reason.REJECTED -> "El lector está en uso por otra app, o esta app no está admitida. Cierra la otra app y reintenta."
+            PosilException.Reason.NOT_READY -> "El procesador de la terminal no está listo. Espera unos segundos y reintenta."
+            PosilException.Reason.TIMEOUT -> "El lector no respondió a tiempo. Reintenta; si se repite, reinicia la terminal."
+            PosilException.Reason.DISCONNECTED -> "Se cortó la conexión con el lector. Vuelve a intentar."
+            PosilException.Reason.REFUSED -> "La app se negó a enviar un comando: ${e.message}."
+        })
+    } catch (e: IOException) {
+        Swipe(null, "Se cortó la conexión con el lector: ${e.message}.")
     }
 
     /**
