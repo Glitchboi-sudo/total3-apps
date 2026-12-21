@@ -32,7 +32,9 @@ PosilClient(socket.inputStream, socket.outputStream).use { client ->
 
 `Picc.read` throws `ReaderException` (no card, several cards, reader did not open, cancelled).
 `channel.exchange` returns the answer with its status word, or `null` when the card is silent.
-`Apdu.refusal` blocks PIN, authentication and cryptogram commands before they leave. A card's
+`Apdu.refusal` blocks PIN, authentication and cryptogram commands before they leave. The one
+exception is opt-in: with `allowPinVerify = true` a plaintext offline PIN VERIFY
+(`00 20 00 80 08 <block>`) is let through to the contact chip, for Sigint's lab flow. A card's
 answers can hold cardholder data: do not log them, and truncate card numbers before showing or
 storing anything. MIFARE and raw commands (69-75) are not on the allow-list.
 
@@ -41,5 +43,7 @@ count, check-digit flag and track lengths. The track never leaves the module: it
 into a `String`, and every array that held it is zeroed. Do not add a way around that; a swipe
 carries the full number, the name and the expiry date in clear text.
 
-Status: verified against the guide's byte-exact examples and an in-process fake daemon only.
-**Not yet run against the real hardware.**
+Status: host tests check it against the guide's byte-exact examples and an in-process fake
+daemon. On a unit, through Sigint, it has read contactless cards (Type A and B), the contact chip
+and the magnetic stripe, printed receipts and driven the front display; the measurements are in
+`docs/DEVICE.md`. Cards that are not ISO-DEP have not been tried.

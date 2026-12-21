@@ -27,7 +27,8 @@ All four are from the device itself. The card is a made-up one the app's self-te
 - `docs/signing/`: the signing identity shared by apps that need the card readers.
 - `docs/APPS.md`: app index, status, and how to start a new app from this base.
 - `tools/`: idempotent scripts shared by every app.
-- `shared/`: modules reused across apps (empty until two apps need the same code).
+- `shared/`: modules reused across apps. Today: `posil`, the client for the card readers, the
+  printer and the front display.
 
 ## Tools
 

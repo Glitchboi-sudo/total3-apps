@@ -5,7 +5,7 @@
 One screen: the hotspot's state, how to join it (network name, passphrase and a QR code), who is
 connected, and which network their traffic leaves through.
 
-Status (2026-12-21), version `0.1.1`: working on a unit whose image installs it as a privileged
+Status (2026-12-21), version `0.1.2`: working on a unit whose image installs it as a privileged
 app. Installed as an ordinary app it only shows the live state and a shortcut to the system's own
 hotspot settings.
 
