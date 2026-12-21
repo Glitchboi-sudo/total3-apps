@@ -174,6 +174,8 @@ pub(crate) fn read(card: &mut impl Card, frames: &mut Frames) -> io::Result<bool
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
     pub number: u8,
+    /// The file type from its settings (0 data, 1 data with backup, 2 value, 3 and 4 records).
+    pub kind: Option<u8>,
     /// `None` when the card would not describe the file.
     pub description: Option<String>,
     /// What was read of it, when it is free to read.
@@ -208,17 +210,32 @@ pub struct System {
     pub basis: &'static str,
 }
 
-/// The application number Madrid's public transport card carries. Public knowledge (Metrodroid's
-/// list of DESFire application numbers), with its caveat: the number is generic enough that
-/// other issuers may use it too.
-const MADRID_AID: [[u8; 3]; 2] = [[0x01, 0x00, 0x00], [0x00, 0x00, 0x01]];
+/// The application Madrid's public transport card carries, as its three bytes travel. Measured on
+/// a card of the Consorcio Regional de Transportes de Madrid (DESFire EV1 4K, one application, six
+/// 3DES keys, files 00 to 07 with backup and 08 to 0B plain, all enciphered behind keys), which
+/// agrees with public notes on that card: one application "1" whose files 00 to 07 are backup files.
+const MADRID_AID: [u8; 3] = [0x00, 0x00, 0x01];
 
 fn system(applications: &[Application]) -> Option<System> {
     let [only] = applications else { return None };
-    MADRID_AID.contains(&only.aid).then_some(System {
-        title: "Tarjeta Transporte Público · Madrid",
-        basis: "Reconocida por su única aplicación, la 000001, que es la que usa la tarjeta de transporte de Madrid. Ese número no es exclusivo: otra tarjeta DESFire podría llevarlo.",
-    })
+    if only.aid != MADRID_AID {
+        return None;
+    }
+    // With the file list in view the layout settles it; without it only the number speaks.
+    let layout = only.files.as_ref().map(|files| {
+        (0u8..8).all(|number| files.iter().any(|file| file.number == number && file.kind == Some(0x01)))
+    });
+    match layout {
+        Some(true) => Some(System {
+            title: "Tarjeta Transporte Público · Madrid",
+            basis: "Reconocida por su estructura: una sola aplicación, la 000001, con los ocho archivos con respaldo (00 a 07) de la tarjeta del Consorcio Regional de Transportes de Madrid.",
+        }),
+        Some(false) => None,
+        None => Some(System {
+            title: "Tarjeta Transporte Público · Madrid (probable)",
+            basis: "Su única aplicación es la 000001, la de la tarjeta de transporte de Madrid, pero la tarjeta no deja ver sus archivos para confirmarlo y ese número no es exclusivo.",
+        }),
+    }
 }
 
 fn chip_name(version: &[u8]) -> String {
@@ -332,10 +349,11 @@ pub fn report(capture: &Capture) -> Option<Report> {
                     let mut regions: Vec<_> = capture.regions.iter().filter(|r| r.kind == kind).collect();
                     regions.sort_by_key(|r| r.offset);
                     let content: Vec<u8> = regions.iter().flat_map(|r| r.bytes.iter().copied()).collect();
+                    let settings = meta(&format!("desfire_file_{name}_{number:02X}")).and_then(unhex);
                     File {
                         number,
-                        description: meta(&format!("desfire_file_{name}_{number:02X}"))
-                            .and_then(unhex).and_then(|settings| describe_file(&settings)),
+                        kind: settings.as_ref().and_then(|settings| settings.first().copied()),
+                        description: settings.and_then(|settings| describe_file(&settings)),
                         content: (!content.is_empty()).then_some(content),
                     }
                 }).collect()),

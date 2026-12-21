@@ -143,7 +143,7 @@ pub fn card(capture: &Capture) -> Card {
                 },
             }
             let aid = application.aid;
-            sections.extend(section(&format!("Aplicación {:02X}{:02X}{:02X}", aid[2], aid[1], aid[0]), Layout::Fields, rows));
+            sections.extend(section(&format!("Aplicación {:02X}{:02X}{:02X}", aid[0], aid[1], aid[2]), Layout::Fields, rows));
         }
         let mut notes = Vec::new();
         notes.extend(chip.system.as_ref().map(|system| vec![system.basis.to_owned()]));

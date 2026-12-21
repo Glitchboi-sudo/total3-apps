@@ -264,7 +264,8 @@ fn native(status: u8, data: &str) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(out))
 }
 
-/// A made-up DESFire EV1 with one application, 000001: file 00 free to read, file 01 behind key 1.
+/// A made-up DESFire EV1 laid out like Madrid's transport card (application 000001, files 00 to
+/// 07 with backup behind key 1), plus a file 08 left free to read so that path is exercised.
 fn desfire_card(command: &[u8]) -> io::Result<Option<Vec<u8>>> {
     // Anything that is not a wrapped native command: "file not found", as a DESFire card says.
     if command[0] != 0x90 {
@@ -281,12 +282,12 @@ fn desfire_card(command: &[u8]) -> io::Result<Option<Vec<u8>>> {
         (0xAF, _) if frame == 2 => { next(0); native(0x00, "04 11 22 33 44 55 66  A1 B2 C3 D4 E5  12 19") }
         (0x6E, _) => native(0x00, "00 14 00"),
         (0x5A, _) => native(0x00, ""),
-        (0x6A, _) => native(0x00, "01 00 00"),
+        (0x6A, _) => native(0x00, "00 00 01"),
         (0x45, _) => native(0x00, "0B 85"),
-        (0x6F, _) => native(0x00, "00 01"),
-        (0xF5, [0x00]) => native(0x00, "00 00 00 E0 20 00 00"),
-        (0xF5, [0x01]) => native(0x00, "01 03 00 10 40 00 00"),
-        (0xBD, [0x00, ..]) => native(0x00, &"5A".repeat(32)),
+        (0x6F, _) => native(0x00, "00 01 02 03 04 05 06 07 08"),
+        (0xF5, [0x08]) => native(0x00, "00 00 00 E0 20 00 00"),
+        (0xF5, [_]) => native(0x00, "01 03 00 10 40 00 00"),
+        (0xBD, [0x08, ..]) => native(0x00, &"5A".repeat(32)),
         _ => native(0x9D, ""),
     }
 }
@@ -309,8 +310,9 @@ fn a_desfire_card_is_named_and_its_free_files_are_read() {
     assert!(text.contains("semana 12 de 2019"), "{text}");
     assert!(text.contains("5 · AES"), "{text}");
     assert!(text.contains("datos · 32 B · lectura: libre"), "{text}");
-    assert!(text.contains("lectura: llave 1"), "{text}");
+    assert!(text.contains("datos con respaldo · 64 B · lectura: llave 1"), "{text}");
     assert!(text.contains("5A 5A"), "{text}");
+    assert!(text.contains("Reconocida por su estructura"), "{text}");
     assert!(text.contains("llaves del emisor"), "{text}");
     // Not being an NDEF tag is not reported as a failure of this card.
     assert!(shown.sections.iter().all(|s| s.title != "Lo que no se pudo leer"), "{text}");
@@ -322,7 +324,7 @@ fn a_desfire_card_is_named_and_its_free_files_are_read() {
         assert!(reading.contains(&asked[1]), "unexpected native command {:02X}", asked[1]);
     }
     // The protected file was described but never read.
-    assert!(!card.asked.iter().any(|c| c[0] == 0x90 && c[1] == 0xBD && c[5] == 0x01));
+    assert!(!card.asked.iter().any(|c| c[0] == 0x90 && c[1] == 0xBD && c[5] != 0x08));
 }
 
 #[test]
@@ -363,4 +365,22 @@ fn a_desfire_read_survives_the_backup_round_trip() {
     let loaded = knownfc_core::backup::load_capture(&saved).unwrap();
     assert_eq!(present(&loaded).title, "Tarjeta Transporte Público · Madrid");
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn the_madrid_number_alone_is_not_enough() {
+    let uid = hex("04112233445566");
+    // Same application number, but a different file layout: a DESFire card, not Madrid's.
+    let mut other = script(|command: &[u8]| match (command[0], command[1]) {
+        (0x90, 0x6F) => native(0x00, "00 01"),
+        _ => desfire_card(command),
+    });
+    assert_eq!(present(&contactless(&desfire_target(&uid), &mut other).unwrap()).title, "MIFARE DESFire EV1 · NXP");
+    // The number with its files hidden: named, and said to be a guess.
+    let mut hidden = script(|command: &[u8]| match (command[0], command[1]) {
+        (0x90, 0x6F) => native(0xAE, ""),
+        _ => desfire_card(command),
+    });
+    let shown = present(&contactless(&desfire_target(&uid), &mut hidden).unwrap());
+    assert_eq!(shown.title, "Tarjeta Transporte Público · Madrid (probable)");
 }

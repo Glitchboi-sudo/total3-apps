@@ -103,7 +103,7 @@ Verified on the unit after the merge: self-test, a scan with no card (both reade
 error after 25 s), and the console and options screens opening. The PIN check, the console
 against a card and the export were tested by their author, not re-tested here.
 
-## MIFARE DESFire cards (0.6.1)
+## MIFARE DESFire cards (0.6.2)
 
 A card that answers to select as a DESFire chip is asked in DESFire's own commands, without keys:
 chip generation, memory size and free memory, week of manufacture, the applications, each
@@ -111,9 +111,13 @@ application's keys (number and kind), its files with their size and access rules
 of the files the issuer left free to read (up to 512 bytes each). Nothing authenticates and
 nothing is written; a file behind a key is described, never read.
 
-A card whose only application is `000001` is titled "Tarjeta Transporte Público · Madrid", with a
-note that the number is not exclusive to it. Balance, tickets and trips of that card sit in files
-that need the issuer's keys, so they are not shown.
+A card whose only application is `000001` with backup files 00 to 07 is titled "Tarjeta
+Transporte Público · Madrid": that is the layout measured on a card of Madrid's transport
+consortium (DESFire EV1 4K, six 3DES keys, twelve files, all enciphered behind keys). With the
+same number but its files hidden the title says "(probable)"; with another layout the card is
+named by its chip. Balance, tickets and trips of that card need the issuer's keys, so they are
+not shown, and the screen says why.
 
-Verified with a synthetic card in `core/tests/reading.rs`. **Not yet verified against a real
-DESFire card on the unit.**
+Verified with synthetic cards in `core/tests/reading.rs` and, on the unit, with a real Madrid
+card (28 commands, about 3 s). A DESFire card with free-to-read files has not been tried on the
+unit.
