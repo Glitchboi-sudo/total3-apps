@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sigint: lector de tarjetas — tarjeta con chip y ondas de contacto. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#EFE6D6" android:strokeWidth="3"
+        android:strokeLineJoin="miter" android:pathData="M24,46 h34 v26 h-34 z" />
+    <path android:fillColor="#FF8A3C" android:pathData="M29,52 h9 v9 h-9 z" />
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FF8A3C" android:strokeWidth="3"
+        android:strokeLineCap="butt"
+        android:pathData="M60,36 A8,8 0 0 1 68,44 M60,30 A14,14 0 0 1 74,44 M60,24 A20,20 0 0 1 80,44" />
+</vector>
