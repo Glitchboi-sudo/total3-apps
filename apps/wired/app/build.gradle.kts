@@ -12,8 +12,8 @@ android {
         // The only target is the Clip Total 3 running AOSP 15 (API 35); see docs/DEVICE.md.
         minSdk = 35
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.1.1"
     }
 
     // Signed with the house key when tools/build.sh provides it (docs/signing/README.md).

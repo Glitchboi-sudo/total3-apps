@@ -209,3 +209,8 @@ Things an app must get right, each learned from a failure on the unit:
   with or without the modify-settings app-op; `WifiManager.getSoftApConfiguration` and
   `registerSoftApCallback` throw `SecurityException`. `registerTetheringEventCallback` works.
 - Kernel 6.6 (GKI): policy routing, NAT masquerade, TUN and WireGuard are built in.
+- As a privileged app (`/system/priv-app`, `TETHER_PRIVILEGED` + `OVERRIDE_WIFI_CONFIG`, hidden-API
+  exemption; measured 2026-12-21): `startTethering`, `stopTethering`, `getSoftApConfiguration` and
+  `setSoftApConfiguration` all work. 2.4 GHz came up at 2412 and 2457 MHz, 5 GHz at 5805 MHz. The
+  hotspot switches itself off after 10 minutes without clients (`mIdleShutdownTimeoutMillis=600000`).
+  An update installed over the system app with `adb install -r` keeps the privileged permissions.

@@ -191,6 +191,7 @@ class MainActivity : Activity() {
     private fun button(label: String, enabled: Boolean, action: () -> Unit) {
         content.addView(Button(this).apply {
             text = label
+            isAllCaps = false // labels carry units such as GHz
             isEnabled = enabled
             setOnClickListener { action() }
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply { topMargin = dp(12) }

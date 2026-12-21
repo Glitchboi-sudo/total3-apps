@@ -6,7 +6,7 @@ session and reuses this base (`tools/`, `docs/DEVICE.md`, `shared/`).
 | App | Package | Repo | Session | Status |
 |---|---|---|---|---|
 | Sigint (knowNFC for Android) | `cc.iwakura.knownfc` | `apps/knownfc` in this repo | `total3apps` (Rachael) | 2026-12-20: `0.5.0` installed on the unit, shown as "Sigint". Reads contactless cards (Type A and B), contact chips and magnetic stripes, prints a receipt and animates the front display, all verified on the unit; opens backups with the desktop decoders. |
-| Wired (Wi-Fi access point) | `cc.iwakura.wired` | `apps/wired` in this repo | `total3apps` (Rachael) | 2026-12-20: `0.1.0`. Shows the hotspot's live state as an ordinary app; switching it on and the join QR need the image to install it as privileged (requested from the firmware owner, not built yet). |
+| Wired (Wi-Fi access point) | `cc.iwakura.wired` | `apps/wired` in this repo | `total3apps` (Rachael) | 2026-12-21: `0.1.1`, installed by the image as a privileged app. On/off, name, passphrase, band and QR verified on the unit; a real client browsing is not verified yet. |
 | POS Test | `com.clip.postest` | `~/Code/total3-backup-kit/sources/app` | firmware owner | Ships in the lab image. The only app allowed to use the readers today. Not ours. |
 
 ## Starting a new app from this base

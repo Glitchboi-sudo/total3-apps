@@ -108,6 +108,7 @@ class Tether(private val context: Context) {
             tethering!!.javaClass
                 .getMethod("startTethering", Int::class.javaPrimitiveType, Executor::class.java, type)
                 .invoke(tethering, TETHERING_WIFI, executor, proxy)
+            true // the call itself returns nothing; null must only mean "refused"
         }
         if (asked == null) done("not allowed")
     }

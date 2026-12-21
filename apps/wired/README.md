@@ -3,22 +3,27 @@
 One screen: the hotspot's state, how to join it (network name, passphrase and a QR code), who is
 connected, and which network their traffic leaves through.
 
-Status (2026-12-20), version `0.1.0`: the app is complete for the basic hotspot, but **controlling
-the hotspot only works once the system image installs it as a privileged app**. Installed as an
-ordinary app it shows the live state and a shortcut to the system's own hotspot settings.
+Status (2026-12-21), version `0.1.1`: working on a unit whose image installs it as a privileged
+app. Installed as an ordinary app it only shows the live state and a shortcut to the system's own
+hotspot settings.
 
 ## What Android allows (measured on the unit, AOSP 15)
 
 | | Ordinary app | Privileged app |
 |---|---|---|
 | Watch state, upstream and client count | yes | yes |
-| Switch the hotspot on (`TetheringManager.startTethering`) | no, blocked hidden API | expected yes |
-| Read or set name, passphrase and band (`SoftApConfiguration`) | no, `SecurityException` | expected yes |
+| Switch the hotspot on and off (`TetheringManager`) | no, blocked hidden API | yes |
+| Read or set name, passphrase and band (`SoftApConfiguration`) | no, `SecurityException` | yes |
 
-The privileged column is not verified yet: it needs the image change (privileged install with
-`TETHER_PRIVILEGED` and `OVERRIDE_WIFI_CONFIG`, plus a hidden-API exemption), which belongs to the
-firmware owner. The image enforces its privileged-permission list, so the manifest must request
-exactly the privileged permissions that list names.
+Verified as a privileged app: on, off, first-use name and passphrase, a new passphrase, 2.4 GHz
+(channel at 2412 MHz) and 5 GHz (5805 MHz), the mobile network as upstream, and the on-screen QR
+decoded back from a screenshot. An update installed with `adb install -r` and the same signature
+keeps the privileges. **Not verified yet:** a real client joining by QR and browsing, and the
+list of connected devices.
+
+The privileged install needs `TETHER_PRIVILEGED`, `OVERRIDE_WIFI_CONFIG` and a hidden-API
+exemption (see `docs/INSTALL.md`). The image enforces its privileged-permission list, so the
+manifest must request exactly the privileged permissions that list names.
 
 ## Features
 
