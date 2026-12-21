@@ -22,6 +22,8 @@ All four are from the device itself. The card is a made-up one the app's self-te
 - `third_party/knowNFC`: the desktop app whose decoders Sigint compiles, pinned as a submodule.
 - `docs/DEVICE.md`: measured facts about the device. Read it first: the card readers are not
   standard Android NFC.
+- `docs/icons/`: the apps' adaptive icons as SVG (background, foreground, monochrome); the
+  drawables in each app are generated from them with `tools/svg-to-vector.py`.
 - `docs/signing/`: the signing identity shared by apps that need the card readers.
 - `docs/APPS.md`: app index, status, and how to start a new app from this base.
 - `tools/`: idempotent scripts shared by every app.
@@ -37,6 +39,7 @@ All four are from the device itself. The card is a made-up one the app's self-te
 | `tools/build-rust.sh <crate-dir> <jniLibs-dir>` | Cross-compiles a Rust `cdylib` for arm64 with the pinned NDK. |
 | `tools/install.sh -s <serial> [--launch] [--dry-run] <apk>` | Installs on one device, printing who is in the foreground first. Never uninstalls. |
 | `tools/export-public.sh <dir> \| --dry-run` | Writes a publishable copy of the repository, without house-internal files or history. Publishes nothing. |
+| `tools/svg-to-vector.py <svg> <xml>` | Converts a simple SVG (paths, rects, translate/scale groups) into an Android VectorDrawable; fails on anything else. |
 | `tools/logcat.sh -s <serial> [-p <package>] [-t <seconds>]` | Saves logcat to `data/` (git-ignored). |
 
 Versions are pinned in `tools/versions.conf`. Google's SDK manager reports anonymous usage

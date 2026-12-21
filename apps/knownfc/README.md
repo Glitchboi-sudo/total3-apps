@@ -1,5 +1,7 @@
 # Sigint: knowNFC for Android (Clip Total 3)
 
+<img src="../../docs/icons/sigint.png" width="96" alt="Sigint icon">
+
 Android version of knowNFC (the desktop app in `~/Code/knowNFC`), built for one device: the Clip
 Total 3 (Kozen K1352) running AOSP 15. See `../../docs/DEVICE.md` for what that device offers.
 

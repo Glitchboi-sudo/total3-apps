@@ -1,5 +1,7 @@
 # Wired: the Clip Total 3 as a Wi-Fi access point
 
+<img src="../../docs/icons/wired.png" width="96" alt="Wired icon">
+
 One screen: the hotspot's state, how to join it (network name, passphrase and a QR code), who is
 connected, and which network their traffic leaves through.
 
