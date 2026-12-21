@@ -28,6 +28,7 @@ mod desktop {
 }
 pub use desktop::*;
 
+pub mod desfire;
 pub mod present;
 pub mod reading;
 pub mod store;

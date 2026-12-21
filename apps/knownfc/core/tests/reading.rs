@@ -253,3 +253,114 @@ fn a_type_b_card_is_read_over_iso_dep_whatever_the_reader_puts_in_the_sak_field(
     // The transit applications were asked for.
     assert!(card.asked.iter().any(|c| c.len() > 12 && &c[6..13] == b"TIC.ICA"));
 }
+
+// ------------------------------------------------------------------------------------ DESFire
+
+const DESFIRE_ATS: [u8; 6] = [0x06, 0x75, 0x77, 0x81, 0x02, 0x80];
+
+fn native(status: u8, data: &str) -> io::Result<Option<Vec<u8>>> {
+    let mut out = hex(data);
+    out.extend([0x91, status]);
+    Ok(Some(out))
+}
+
+/// A made-up DESFire EV1 with one application, 000001: file 00 free to read, file 01 behind key 1.
+fn desfire_card(command: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    // Anything that is not a wrapped native command: "file not found", as a DESFire card says.
+    if command[0] != 0x90 {
+        return Ok(Some(vec![0x6A, 0x82]));
+    }
+    let data = if command.len() > 5 { &command[5..command.len() - 1] } else { &[][..] };
+    // Which part of the three-part version answer comes next; each test runs on its own thread.
+    thread_local!(static FRAME: std::cell::Cell<u8> = const { std::cell::Cell::new(0) });
+    let frame = FRAME.with(|f| f.get());
+    let next = |value: u8| FRAME.with(|f| f.set(value));
+    match (command[1], data) {
+        (0x60, _) => { next(1); native(0xAF, "04 01 01 01 00 1A 05") }
+        (0xAF, _) if frame == 1 => { next(2); native(0xAF, "04 01 01 01 04 1A 05") }
+        (0xAF, _) if frame == 2 => { next(0); native(0x00, "04 11 22 33 44 55 66  A1 B2 C3 D4 E5  12 19") }
+        (0x6E, _) => native(0x00, "00 14 00"),
+        (0x5A, _) => native(0x00, ""),
+        (0x6A, _) => native(0x00, "01 00 00"),
+        (0x45, _) => native(0x00, "0B 85"),
+        (0x6F, _) => native(0x00, "00 01"),
+        (0xF5, [0x00]) => native(0x00, "00 00 00 E0 20 00 00"),
+        (0xF5, [0x01]) => native(0x00, "01 03 00 10 40 00 00"),
+        (0xBD, [0x00, ..]) => native(0x00, &"5A".repeat(32)),
+        _ => native(0x9D, ""),
+    }
+}
+
+fn desfire_target<'a>(uid: &'a [u8]) -> Target<'a> {
+    Target { kind: b'A', uid, atqa: &[0x44, 0x03], sak: Some(0x20), ats: &DESFIRE_ATS }
+}
+
+#[test]
+fn a_desfire_card_is_named_and_its_free_files_are_read() {
+    let uid = hex("04112233445566");
+    let mut card = script(desfire_card);
+    let capture = contactless(&desfire_target(&uid), &mut card).unwrap();
+    let shown = present(&capture);
+
+    assert_eq!(shown.title, "Tarjeta Transporte Público · Madrid");
+    let text: String = shown.sections.iter().flat_map(|s| s.rows.iter().flatten().cloned()).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("MIFARE DESFire EV1 · NXP"), "{text}");
+    assert!(text.contains("8 KB"), "{text}");
+    assert!(text.contains("semana 12 de 2019"), "{text}");
+    assert!(text.contains("5 · AES"), "{text}");
+    assert!(text.contains("datos · 32 B · lectura: libre"), "{text}");
+    assert!(text.contains("lectura: llave 1"), "{text}");
+    assert!(text.contains("5A 5A"), "{text}");
+    assert!(text.contains("llaves del emisor"), "{text}");
+    // Not being an NDEF tag is not reported as a failure of this card.
+    assert!(shown.sections.iter().all(|s| s.title != "Lo que no se pudo leer"), "{text}");
+    assert!(shown.sections.iter().any(|s| s.title == "Aplicación 000001"));
+
+    // Nothing authenticates or writes: only the reading commands are ever sent.
+    let reading = [0x60, 0x6E, 0x5A, 0x6A, 0x45, 0x6F, 0xF5, 0xBD, 0x6C, 0xBB, 0xAF];
+    for asked in card.asked.iter().filter(|c| c[0] == 0x90) {
+        assert!(reading.contains(&asked[1]), "unexpected native command {:02X}", asked[1]);
+    }
+    // The protected file was described but never read.
+    assert!(!card.asked.iter().any(|c| c[0] == 0x90 && c[1] == 0xBD && c[5] == 0x01));
+}
+
+#[test]
+fn a_desfire_card_that_hides_its_applications_still_shows_its_chip() {
+    let uid = hex("04112233445566");
+    let mut card = script(|command: &[u8]| match command[1] {
+        0x6A if command[0] == 0x90 => native(0xAE, ""),
+        _ => desfire_card(command),
+    });
+    let capture = contactless(&desfire_target(&uid), &mut card).unwrap();
+    let shown = present(&capture);
+    assert_eq!(shown.title, "MIFARE DESFire EV1 · NXP");
+    let text: String = shown.sections.iter().flat_map(|s| s.rows.iter().flatten().cloned()).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("no deja listarlas"), "{text}");
+    assert!(text.contains("llaves del emisor"), "{text}");
+}
+
+#[test]
+fn a_card_with_the_desfire_answer_to_select_that_is_not_one_reads_as_before() {
+    let uid = hex("04112233445566");
+    let mut card = script(|_: &[u8]| Ok(Some(vec![0x6A, 0x82])));
+    let capture = contactless(&desfire_target(&uid), &mut card).unwrap();
+    // Only the refusal is noted, for whoever wonders why the chip was not described.
+    let noted: Vec<_> = capture.meta.iter().filter(|m| m.key.starts_with("desfire_")).map(|m| (m.key.as_str(), m.value.as_str())).collect();
+    assert_eq!(noted, [("desfire_probe", "6A82_2")]);
+    assert!(present(&capture).sections.iter().any(|s| s.title == "Lo que no se pudo leer"));
+}
+
+#[test]
+fn a_desfire_read_survives_the_backup_round_trip() {
+    let uid = hex("04112233445566");
+    let capture = contactless(&desfire_target(&uid), &mut script(desfire_card)).unwrap();
+    let directory = std::env::temp_dir().join(format!("knownfc-desfire-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let json = outcome_json(Ok(capture), &directory);
+    assert!(json.contains("\"saved\""), "{json}");
+    let saved = std::fs::read_dir(&directory).unwrap().next().unwrap().unwrap().path();
+    let loaded = knownfc_core::backup::load_capture(&saved).unwrap();
+    assert_eq!(present(&loaded).title, "Tarjeta Transporte Público · Madrid");
+    std::fs::remove_dir_all(&directory).unwrap();
+}

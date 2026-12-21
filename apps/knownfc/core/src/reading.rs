@@ -6,7 +6,7 @@
 use crate::isodep::{self, Card};
 use crate::model::Capture;
 use crate::xixei::{self, Frames};
-use crate::{emv, present, protocol, store};
+use crate::{desfire, emv, present, protocol, store};
 use std::io;
 use std::path::Path;
 
@@ -251,7 +251,11 @@ pub fn contactless(target: &Target, card: &mut impl Card) -> Result<Capture, Str
         frames.meta("ats", &xixei::hex(target.ats));
     }
     let interrupted = match protocol {
-        "ISO_DEP" => isodep::read(&mut Chained(card), &mut frames).is_err(),
+        "ISO_DEP" => {
+            // A DESFire card is asked in its own language first, while nothing is selected on it.
+            let interrupted = target.ats == desfire::ATS && desfire::read(card, &mut frames).is_err();
+            interrupted || isodep::read(&mut Chained(card), &mut frames).is_err()
+        }
         "MIFARE" => { frames.issue("UNSUPPORTED", "MFC_BLOCK"); false }
         "T2T" => { frames.issue("UNSUPPORTED", "T2_PAGE"); false }
         _ => { frames.issue("UNSUPPORTED", "NDEF"); false }

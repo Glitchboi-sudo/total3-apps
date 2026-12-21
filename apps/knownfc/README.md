@@ -102,3 +102,18 @@ change a card's state. Contributed by @Glitchboi-sudo.
 Verified on the unit after the merge: self-test, a scan with no card (both readers opened, clean
 error after 25 s), and the console and options screens opening. The PIN check, the console
 against a card and the export were tested by their author, not re-tested here.
+
+## MIFARE DESFire cards (0.6.1)
+
+A card that answers to select as a DESFire chip is asked in DESFire's own commands, without keys:
+chip generation, memory size and free memory, week of manufacture, the applications, each
+application's keys (number and kind), its files with their size and access rules, and the content
+of the files the issuer left free to read (up to 512 bytes each). Nothing authenticates and
+nothing is written; a file behind a key is described, never read.
+
+A card whose only application is `000001` is titled "Tarjeta Transporte Público · Madrid", with a
+note that the number is not exclusive to it. Balance, tickets and trips of that card sit in files
+that need the issuer's keys, so they are not shown.
+
+Verified with a synthetic card in `core/tests/reading.rs`. **Not yet verified against a real
+DESFire card on the unit.**

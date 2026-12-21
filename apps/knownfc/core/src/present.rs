@@ -3,7 +3,7 @@
 
 use crate::model::Capture;
 use crate::ndef::DisplayContent;
-use crate::{backup, emv, movilidad, ndef, suica, view};
+use crate::{backup, desfire, emv, movilidad, ndef, suica, view};
 use std::path::Path;
 
 /// How a section's rows are laid out.
@@ -115,6 +115,44 @@ pub fn card(capture: &Capture) -> Card {
         sections.extend(section("Avisos", Layout::Notes, transit.warnings.into_iter().map(|w| vec![w]).collect()));
     }
 
+    let chip = desfire::report(capture);
+    if let Some(chip) = &chip {
+        let mut rows = vec![pair("Chip", chip.chip.clone())];
+        rows.extend(chip.storage.clone().map(|v| pair("Memoria", v)));
+        rows.extend(chip.free.clone().map(|v| pair("Memoria libre", v)));
+        rows.extend(chip.made.clone().map(|v| pair("Fabricado", v)));
+        match &chip.applications {
+            Some(applications) => rows.push(pair("Aplicaciones", applications.len().to_string())),
+            None => rows.push(pair("Aplicaciones", "la tarjeta no deja listarlas")),
+        }
+        sections.extend(section("Chip", Layout::Fields, rows));
+        for application in chip.applications.iter().flatten() {
+            let mut rows = Vec::new();
+            rows.extend(application.keys.clone().map(|v| pair("Llaves", v)));
+            match &application.files {
+                None => rows.push(pair("Archivos", "la tarjeta no deja listarlos sin llave")),
+                Some(files) if files.is_empty() => rows.push(pair("Archivos", "ninguno")),
+                Some(files) => for file in files {
+                    let described = file.description.clone().unwrap_or_else(|| "la tarjeta no lo describe sin llave".to_owned());
+                    rows.push(pair(&format!("Archivo {:02X}", file.number), described));
+                    if let Some(content) = &file.content {
+                        let shown = &content[..content.len().min(64)];
+                        let more = if content.len() > shown.len() { format!(" … ({} B)", content.len()) } else { String::new() };
+                        rows.push(pair(&format!("Contenido del archivo {:02X}", file.number), format!("{}{more}", view::spaced_hex(&crate::xixei::hex(shown)))));
+                    }
+                },
+            }
+            let aid = application.aid;
+            sections.extend(section(&format!("Aplicación {:02X}{:02X}{:02X}", aid[2], aid[1], aid[0]), Layout::Fields, rows));
+        }
+        let mut notes = Vec::new();
+        notes.extend(chip.system.as_ref().map(|system| vec![system.basis.to_owned()]));
+        if chip.protected() {
+            notes.push(vec!["Saldo, títulos y viajes están en archivos que solo se abren con las llaves del emisor. Sigint no las tiene y no intenta autenticarse; aquí se ve lo que la tarjeta deja leer a cualquiera.".to_owned()]);
+        }
+        sections.extend(section("Sobre esta tarjeta", Layout::Notes, notes));
+    }
+
     let records = ndef::decode_capture_ndef(capture);
     sections.extend(section(
         "Contenido",
@@ -130,13 +168,16 @@ pub fn card(capture: &Capture) -> Card {
     sections.extend(section(
         "Lo que no se pudo leer",
         Layout::Notes,
-        capture.issues.iter().map(|issue| vec![view::issue_text(issue)]).collect(),
+        // A DESFire card was read in its own language: that it is not an NDEF tag is not a failure.
+        capture.issues.iter()
+            .filter(|issue| !(chip.is_some() && issue.code == "UNSUPPORTED" && matches!(issue.kind.as_str(), "T4_FILE" | "NDEF")))
+            .map(|issue| vec![view::issue_text(issue)]).collect(),
     ));
 
     sections.extend(section(
         "Datos técnicos",
         Layout::Fields,
-        capture.meta.iter().filter(|m| !HEADER_KEYS.contains(&m.key.as_str()))
+        capture.meta.iter().filter(|m| !HEADER_KEYS.contains(&m.key.as_str()) && !m.key.starts_with("desfire_") && !(chip.is_some() && m.key.starts_with("ndef_")))
             .map(|m| vec![view::meta_label(&m.key), view::meta_value(&m.key, &m.value)]).collect(),
     ));
 
@@ -157,7 +198,11 @@ pub fn card(capture: &Capture) -> Card {
     let subtitle: Vec<String> = ["technology", "protocol"].into_iter()
         .filter_map(|key| meta(key).map(|value| view::meta_value(key, value))).collect();
     Card {
-        title: view::card_title(capture),
+        title: match &chip {
+            // The desktop title knows the systems it decodes; a card it only names by protocol is named by its chip.
+            Some(chip) if movilidad::report(capture).is_none() && emv::report(capture).is_none() => chip.title(),
+            _ => view::card_title(capture),
+        },
         subtitle: subtitle.join("  /  "),
         uid: meta("uid").map(view::spaced_hex),
         complete: capture.complete,
