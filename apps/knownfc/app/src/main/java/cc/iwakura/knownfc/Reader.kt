@@ -5,20 +5,26 @@ import android.content.pm.PackageManager
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.nfc.NfcAdapter
+import android.util.Log
 import cc.iwakura.total3.posil.Apdu
+import cc.iwakura.total3.posil.ApduChannel
 import cc.iwakura.total3.posil.Icc
 import cc.iwakura.total3.posil.Msr
+import cc.iwakura.total3.posil.ParcelOut
 import cc.iwakura.total3.posil.Picc
+import cc.iwakura.total3.posil.Posil
 import cc.iwakura.total3.posil.PosilClient
 import cc.iwakura.total3.posil.PosilException
 import cc.iwakura.total3.posil.Printer
 import cc.iwakura.total3.posil.ReaderException
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /** The device's peripherals as this app reaches them: through the relay socket `posrelay`. */
 object Reader {
     private const val RELAY_SOCKET = "posrelay"
+    private const val TAG = "knownfc"
 
     data class Access(val allowed: Boolean, val detail: String)
 
@@ -93,72 +99,164 @@ object Reader {
     /** How far a scan has got, for whoever draws it. */
     enum class Stage { WAITING, FOUND, READING }
 
+    /** One APDU request and its answer (may be null if the card was silent), with the gap in ms. */
+    class Exchange(val command: ByteArray, val response: ByteArray?, val tMs: Long)
+
     /** The card as the core's JSON, or a sentence for the user saying why there is none. */
-    class Scan(val json: String?, val problem: String?, val viaChip: Boolean = false)
+    class Scan(
+        val json: String?,
+        val problem: String?,
+        val viaChip: Boolean = false,
+        val swipe: Msr.Summary? = null,
+        val transcript: List<Exchange> = emptyList(),
+    )
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02X".format(it) }
+
+    private fun problemOf(e: ReaderException): String = when (e.problem) {
+        ReaderException.Problem.NO_CARD -> "No se detectó ninguna tarjeta. Acércala a la antena, o inserta el chip, y vuelve a escanear."
+        ReaderException.Problem.SEVERAL_CARDS -> "Hay varias tarjetas sobre el lector. Deja solo una y vuelve a escanear."
+        ReaderException.Problem.OPEN_FAILED -> "El lector no se pudo encender (${e.message}). Retira la tarjeta, espera unos segundos y reintenta."
+        ReaderException.Problem.UNREADABLE -> "El lector detectó una tarjeta que no supo describir (${e.message}). Prueba con una sola tarjeta sobre la antena."
+        ReaderException.Problem.CANCELLED -> "Escaneo cancelado."
+    }
+
+    private val SEARCH_ALL_LOG = listOf("> ranura de chip", "> antena NFC", "> banda magnética", "> esperando tarjeta…")
+    private val SEARCH_BOTH_LOG = listOf("> campo NFC 13.56 MHz", "> lector de banda abierto", "> espera contacto o deslizamiento…")
 
     /**
-     * Reads one card: the chip in the contact slot if there is one, otherwise the contactless
-     * card presented within [waitMs]. The capture is saved in [backups] by the core. Blocking:
-     * call it off the main thread. [onCommand] receives each command APDU sent (never answers,
-     * which may hold cardholder data). [cancelled] ends the wait for a card, not a read under way.
+     * The single read entry point. Auto-detects the reader: the chip in the contact slot if there
+     * is one; otherwise waits up to [waitMs] watching the contactless reader and the magnetic
+     * stripe reader at the same time and follows whichever answers first. The capture is saved in
+     * [backups] by the core. Blocking: call it off the main thread. [onCommand] receives each
+     * command APDU sent (never answers, which may hold cardholder data). [onSearch] tells the
+     * screen what is being waited on (title, log lines). [cancelled] ends the wait for a card,
+     * not a read under way.
      */
     fun scan(
         backups: File,
-        waitMs: Long = 30_000,
+        waitMs: Long = 25_000,
         cancelled: () -> Boolean,
         onStage: (Stage) -> Unit,
         onCommand: (ByteArray) -> Unit,
-        chipOnly: Boolean = false,
+        onSearch: ((String, List<String>) -> Unit)? = null,
     ): Scan {
         return try {
             withClient { client ->
-                fun readChip(): String? = Icc.readIfPresent(client) { atr, channel ->
+                val transcript = ArrayList<Exchange>()
+                var lastAt = 0L
+                fun asked(command: ByteArray, channel: ApduChannel): ByteArray? {
+                    onCommand(command)
+                    val response = channel.exchange(command)
+                    val now = System.nanoTime() / 1_000_000
+                    transcript.add(Exchange(command, response, if (lastAt == 0L) 0L else now - lastAt))
+                    lastAt = now
+                    return response
+                }
+                onSearch?.invoke("INSERTA O ACERCA LA TARJETA", SEARCH_ALL_LOG)
+                onStage(Stage.WAITING)
+                // 1) Chip: detected at once when a card is in the contact slot.
+                val chip = Icc.readIfPresent(client) { atr, channel ->
                     onStage(Stage.FOUND)
                     onStage(Stage.READING)
-                    Core.readContact(atr, { command -> onCommand(command); channel.exchange(command) }, backups.absolutePath)
+                    Core.readContact(atr, { command -> asked(command, channel) }, backups.absolutePath)
                 }
-                if (chipOnly) {
-                    // Chip + NIP: only the contact slot. Wait for a chip instead of going contactless.
-                    val deadline = System.nanoTime() + waitMs * 1_000_000
-                    onStage(Stage.WAITING)
-                    while (true) {
-                        val chip = readChip()
-                        if (chip != null) return@withClient Scan(chip, null, viaChip = true)
-                        if (cancelled() || System.nanoTime() >= deadline) {
-                            return@withClient Scan(null, if (cancelled()) "Escaneo cancelado." else
-                                "No se detectó ninguna tarjeta en la ranura del chip. Insértala a fondo y reintenta.")
-                        }
+                if (chip != null) return@withClient Scan(chip, null, viaChip = true, transcript = transcript)
+                if (cancelled()) return@withClient Scan(null, "Escaneo cancelado.")
+
+                // 2) Contactless and stripe at the same time: whichever answers first wins.
+                onSearch?.invoke("ACERCA O DESLIZA LA TARJETA", SEARCH_BOTH_LOG)
+                onStage(Stage.WAITING)
+                client.session {
+                    val nfcReady = try {
+                        // A reader left open by a previous client would make OPEN fail; ignore its result.
                         try {
-                            Thread.sleep(400)
-                        } catch (e: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            return@withClient Scan(null, "Escaneo cancelado.")
+                            client.request(Posil.PICC_CLOSE, timeoutMs = 3_000)
+                        } catch (e: PosilException) {
+                            if (e.reason != PosilException.Reason.TIMEOUT) throw e
                         }
+                        Thread.sleep(Picc.SETTLE_MS)
+                        client.request(Posil.PICC_OPEN).ok
+                    } catch (e: Exception) {
+                        false
                     }
-                }
-                val chip = readChip()
-                if (chip != null) {
-                    Scan(chip, null, viaChip = true)
-                } else {
-                    onStage(Stage.WAITING)
-                    Scan(Picc.read(client, waitMs = waitMs, cancelled = cancelled) { target, channel ->
+                    val msrReady = runCatching { client.request(Posil.MAGCARD_OPEN).ok }.getOrDefault(false)
+                    Log.i(TAG, "scan wait: nfcReady=$nfcReady msrReady=$msrReady waitMs=$waitMs")
+                    if (!nfcReady && !msrReady) {
+                        return@session Scan(null, "El lector no se pudo encender. Espera unos segundos y reintenta.")
+                    }
+                    client.collectSwipes = true
+                    var target: Picc.Target? = null
+                    var swipe: Msr.Summary? = null
+                    try {
+                        val deadline = System.nanoTime() + waitMs * 1_000_000
+                        var nextDetect = 0L
+                        var nextSwipePoll = 0L
+                        while (target == null && swipe == null) {
+                            if (cancelled()) return@session Scan(null, "Escaneo cancelado.")
+                            val now = System.nanoTime()
+                            if (msrReady && now >= nextSwipePoll) {
+                                nextSwipePoll = now + 1_000_000_000L
+                                val reply = client.request(Posil.MAGCARD_GET_DATA)
+                                val data = reply.body.data?.takeIf { reply.ok }
+                                if (data != null) {
+                                    if (Msr.hasTrackData(data)) swipe = Msr.summarize(data) else data.fill(0)
+                                }
+                            }
+                            if (swipe == null && msrReady) {
+                                // Swipe events (4129) the client collects while collectSwipes is set.
+                                val event = client.swipes.poll(60, TimeUnit.MILLISECONDS)
+                                if (event != null) {
+                                    if (Msr.hasTrackData(event)) swipe = Msr.summarize(event) else event.fill(0)
+                                }
+                            }
+                            if (swipe == null && nfcReady && System.nanoTime() >= nextDetect) {
+                                nextDetect = System.nanoTime() + 400_000_000L
+                                val reply = client.request(Posil.PICC_DETECT, ParcelOut().ints(0).toByteArray())
+                                val data = reply.body.data
+                                when {
+                                    reply.ok && data != null -> {
+                                        val parsed = Picc.parseDetect(data)
+                                        if (parsed != null) target = parsed
+                                        else return@session Scan(null, "El lector detectó una tarjeta que no supo describir. Prueba con una sola tarjeta sobre la antena.")
+                                    }
+                                    reply.body.code == Picc.CODE_SEVERAL_CARDS ->
+                                        return@session Scan(null, "Hay varias tarjetas sobre el lector. Deja solo una y vuelve a escanear.")
+                                }
+                            }
+                            if (target == null && swipe == null && System.nanoTime() >= deadline) break
+                        }
+                        if (swipe != null) {
+                            onStage(Stage.FOUND)
+                            return@session Scan(null, null, swipe = swipe, transcript = transcript)
+                        }
+                        val found = target
+                            ?: return@session Scan(null, "No se detectó ninguna tarjeta: ni en el chip, ni sin contacto, ni por la banda. Reintenta.")
                         onStage(Stage.FOUND)
                         onStage(Stage.READING)
-                        Core.readContactless(
-                            target.type, target.uid, target.atqa, target.sak ?: -1, target.ats,
-                            { command -> onCommand(command); channel.exchange(command) }, backups.absolutePath,
+                        val channel = ApduChannel { command ->
+                            Apdu.refusal(command)?.let { throw PosilException(PosilException.Reason.REFUSED, it) }
+                            val reply = client.request(Posil.PICC_APDU, ParcelOut().bytes(command).toByteArray(), 5_000)
+                            reply.body.data?.takeIf { reply.ok && it.size >= 2 }
+                        }
+                        val json = Core.readContactless(
+                            found.type, found.uid, found.atqa, found.sak ?: -1, found.ats,
+                            { command -> asked(command, channel) }, backups.absolutePath,
                         )
-                    }, null, viaChip = false)
+                        Scan(json, null, viaChip = false, transcript = transcript)
+                    } finally {
+                        if (target != null) runCatching {
+                            client.request(Posil.PICC_REMOVE, ParcelOut().ints('R'.code, target!!.channel).toByteArray(), 3_000)
+                        }
+                        if (nfcReady) runCatching { client.request(Posil.PICC_CLOSE, timeoutMs = 3_000) }
+                        if (msrReady) runCatching { client.request(Posil.MAGCARD_CLOSE, timeoutMs = 3_000) }
+                        client.collectSwipes = false
+                        while (true) (client.swipes.poll() ?: break).fill(0)
+                    }
                 }
             }
         } catch (e: ReaderException) {
-            Scan(null, when (e.problem) {
-                ReaderException.Problem.NO_CARD -> "No se detectó ninguna tarjeta. Acércala a la antena, o inserta el chip, y vuelve a escanear."
-                ReaderException.Problem.SEVERAL_CARDS -> "Hay varias tarjetas sobre el lector. Deja solo una y vuelve a escanear."
-                ReaderException.Problem.OPEN_FAILED -> "El lector no se pudo encender (${e.message}). Retira la tarjeta, espera unos segundos y reintenta."
-                ReaderException.Problem.UNREADABLE -> "El lector detectó una tarjeta que no supo describir (${e.message}). Prueba con una sola tarjeta sobre la antena."
-                ReaderException.Problem.CANCELLED -> "Escaneo cancelado."
-            })
+            Scan(null, problemOf(e))
         } catch (e: PosilException) {
             Scan(null, when (e.reason) {
                 PosilException.Reason.REJECTED -> "El lector está en uso por otra app, o esta app no está admitida. Cierra la otra app y reintenta."
@@ -170,6 +268,56 @@ object Reader {
         } catch (e: IOException) {
             Scan(null, "Se cortó la conexión con el lector: ${e.message}.")
         }
+    }
+
+    /** Readers the raw APDU console can target. */
+    enum class Target { CHIP, NFC }
+
+    /** Result of a raw APDU session: card identifiers when known, the answers, or a problem. */
+    class Raw(val uid: String?, val atr: String?, val exchanges: List<Exchange>, val problem: String?)
+
+    /**
+     * Sends raw APDUs, in order, to the chip or the contactless reader. Blocking; call off the main
+     * thread. Same gate as the rest of the app (Apdu.refusal: no PIN without [allowPin]). An APDU
+     * that draws no answer is kept with a null response and the next one is still sent, so a
+     * mutation sweep runs to the end. Answers are cardholder data: never log them, only return
+     * them to the caller.
+     */
+    fun raw(
+        target: Target,
+        apdus: List<ByteArray>,
+        allowPin: Boolean = false,
+        waitMs: Long = 8_000,
+        cancelled: () -> Boolean = { false },
+    ): Raw = try {
+        withClient { client ->
+            val transcript = ArrayList<Exchange>()
+            var lastAt = 0L
+            fun run(channel: ApduChannel) {
+                for (command in apdus) {
+                    val response = try { channel.exchange(command) } catch (e: Exception) { null }
+                    val now = System.nanoTime() / 1_000_000
+                    transcript.add(Exchange(command, response, if (lastAt == 0L) 0L else now - lastAt))
+                    lastAt = now
+                }
+            }
+            when (target) {
+                Target.CHIP -> Icc.readIfPresent(client, allowPinVerify = allowPin) { atr, channel ->
+                    run(channel)
+                    Raw(null, hex(atr), transcript, null)
+                } ?: Raw(null, null, emptyList(), "No hay tarjeta en la ranura del chip. Insértala y reintenta.")
+                Target.NFC -> Picc.read(client, waitMs = waitMs, cancelled = cancelled) { t, channel ->
+                    run(channel)
+                    Raw(hex(t.uid), null, transcript, null)
+                }
+            }
+        }
+    } catch (e: ReaderException) {
+        Raw(null, null, emptyList(), problemOf(e))
+    } catch (e: PosilException) {
+        Raw(null, null, emptyList(), "El lector falló: ${e.message ?: e.reason}.")
+    } catch (e: IOException) {
+        Raw(null, null, emptyList(), "Se cortó la conexión con el lector: ${e.message}.")
     }
 
     /** A swipe's summary, or a sentence for the user saying why there is none. */

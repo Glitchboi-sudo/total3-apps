@@ -42,6 +42,7 @@ android {
 
 dependencies {
     implementation(project(":posil"))
+    testImplementation("junit:junit:4.13.2")
 }
 
 // The Rust core is built by tools/build-rust.sh into src/main/jniLibs before the APK is packaged.

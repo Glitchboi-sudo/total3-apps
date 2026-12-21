@@ -1,14 +1,21 @@
 package cc.iwakura.knownfc
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -38,6 +45,18 @@ class MainActivity : Activity() {
     private var printing = false
     /** Set to stop the scan that owns it; each scan gets its own. */
     private var scanCancelled: AtomicBoolean? = null
+    /** APDU exchanges of the last successful read (for the EMVy export). */
+    private var lastTranscript: List<Reader.Exchange> = emptyList()
+    /** Backup file behind the card on screen, when there is one. */
+    private var shownFile: File? = null
+    private var consoleOpen = false
+    private var optionsOpen = false
+    private var apduTarget = Reader.Target.NFC
+    private var consoleTranscript: List<Reader.Exchange> = emptyList()
+    private var consoleAtr: String? = null
+    private var consoleDraft = ""
+    private var consoleMutations: List<ByteArray> = emptyList()
+    private var consoleMutationNote = ""
     /** The card on screen was read through the contact chip reader (allows chip + NIP). */
     private var lastViaChip = false
     /** NIP screen state: digits typed so far, up to 4. Never logged or saved. */
@@ -45,9 +64,12 @@ class MainActivity : Activity() {
     private var pinDots: TextView? = null
     private var pinOpen = false
     private var pinBusy = false
+    /** Theme choice survives restarts; unknown ids fall back to [Themes.DEFAULT]. */
+    private val prefs by lazy { getSharedPreferences("sigint", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Pulso.use(Themes.byId(prefs.getString(KEY_THEME, null)))
         window.statusBarColor = Pulso.VOID
         window.navigationBarColor = Pulso.VOID
         content = LinearLayout(this).apply {
@@ -83,6 +105,13 @@ class MainActivity : Activity() {
         onHome = true
         pinOpen = false
         lastViaChip = false
+        consoleOpen = false
+        optionsOpen = false
+        lastTranscript = emptyList()
+        shownFile = null
+        consoleDraft = ""
+        consoleMutations = emptyList()
+        consoleMutationNote = ""
         content.removeAllViews()
         content.addView(label(getString(R.string.app_name).uppercase(), 42f, Pulso.NEON, Weight.BOLD, 0.12f).also {
             Pulso.glitch(it, resources.displayMetrics.density)
@@ -96,17 +125,15 @@ class MainActivity : Activity() {
             addView(header("LECTOR", state))
             addView(label(if (access.allowed) "EN LÍNEA" else "SIN ACCESO", 24f, state, Weight.BOLD, 0.06f).pad(top = 10))
             addView(label(
-                if (access.allowed) "El lector del aparato responde. Para leer un chip, insértalo antes de tocar ESCANEAR TARJETA; sin contacto, acerca la tarjeta después."
+                if (access.allowed) "El lector del aparato responde. ESCANEAR detecta solo el chip, el contacto o la banda y sigue el flujo que corresponda."
                 else "La imagen del sistema todavía no admite esta app. Por ahora solo se pueden abrir respaldos.",
                 14f, Pulso.TEXT,
             ).pad(top = 6))
         }, below(22))
 
-        content.addView(button("ESCANEAR TARJETA", filled = true) { showScan(access.allowed) }, below(14))
-        if (access.allowed) {
-            content.addView(button("CHIP + NIP", filled = false) { showScan(access.allowed, pinMode = true) }, below(10))
-            content.addView(button("LEER BANDA", filled = false) { showSwipe() }, below(10))
-        }
+        content.addView(button("ESCANEAR", filled = true) { showScan(access.allowed) }, below(14))
+        if (access.allowed) content.addView(button("CONSOLA APDU", filled = false) { showApduConsole() }, below(10))
+        content.addView(button("OPCIONES", filled = false) { showOptions() }, below(10))
 
         val files = backupsDir().listFiles { f -> f.isFile && f.name.endsWith(".json") }
             ?.sortedByDescending { it.name }.orEmpty()
@@ -148,6 +175,10 @@ class MainActivity : Activity() {
             addView(label("›", 26f, Pulso.NEON, Weight.BOLD))
             isClickable = true
             setOnClickListener { showBackup(file) }
+            setOnLongClickListener {
+                confirmDelete(file, "BORRAR RESPALDO", file.name) { showHome() }
+                true
+            }
         }
     }
 
@@ -205,14 +236,10 @@ class MainActivity : Activity() {
      * The full-screen view shown while the reader works. With access to the reader it follows a
      * real read; without it the view runs as a demonstration and says so.
      */
-    private fun showScan(readerAllowed: Boolean, pinMode: Boolean = false) {
+    private fun showScan(readerAllowed: Boolean) {
         val view = openScanView(demo = !readerAllowed)
-        if (pinMode) {
-            view.searchingTitle = "INSERTA EL CHIP"
-            view.searchingLog = listOf("> ranura de chip lista", "> al leer: verificación de NIP", "> esperando chip…")
-        }
-        Log.i(TAG, "scan view shown: demo=${!readerAllowed} pinMode=$pinMode")
-        if (readerAllowed) startScan(view, pinMode)
+        Log.i(TAG, "scan view shown: demo=${!readerAllowed}")
+        if (readerAllowed) startScan(view)
     }
 
     /** The same view while the magnetic stripe reader waits for a swipe. */
@@ -300,7 +327,7 @@ class MainActivity : Activity() {
         return view
     }
 
-    private fun startScan(view: ScanView, pinMode: Boolean = false) {
+    private fun startScan(view: ScanView) {
         val cancelled = AtomicBoolean(false).also { scanCancelled = it }
         thread(name = "scan") {
             var commands = 0
@@ -308,7 +335,15 @@ class MainActivity : Activity() {
                 Reader.scan(
                     backupsDir(),
                     cancelled = { cancelled.get() },
-                    chipOnly = pinMode,
+                    onSearch = { title, log ->
+                        runOnUiThread {
+                            if (!cancelled.get()) {
+                                view.searchingTitle = title
+                                view.searchingLog = log
+                                view.phase = ScanView.Phase.SEARCHING
+                            }
+                        }
+                    },
                     onStage = { stage ->
                         view.phase = when (stage) {
                             Reader.Stage.WAITING -> ScanView.Phase.SEARCHING
@@ -341,16 +376,23 @@ class MainActivity : Activity() {
                 closeScan()
                 when {
                     problem != null -> showError(problem, "NO SE PUDO LEER")
+                    result.swipe != null -> {
+                        lastViaChip = false
+                        lastTranscript = emptyList()
+                        shownFile = null
+                        showCard(swipeCard(result.swipe))
+                        content.addView(note("Leída por la banda magnética; la pista no se guarda."), below(10))
+                    }
                     else -> {
                         lastViaChip = result.viaChip
-                        showCard(card!!)
+                        lastTranscript = result.transcript
+                        shownFile = card!!.optString("saved").takeIf { it.isNotEmpty() }?.let { File(it) }
+                        showCard(card)
                         card.optString("save_error").takeIf { it.isNotEmpty() }?.let {
                             content.addView(note("El respaldo no se guardó: $it"), 1)
                         }
-                        if (pinMode) {
-                            if (result.viaChip) showPinPad(card)
-                            else content.addView(note("Se leyó sin contacto. Para CHIP + NIP inserta la tarjeta en la ranura del chip y reintenta."), 1)
-                        }
+                        // Chip found: the chip flow continues into the NIP pad.
+                        if (result.viaChip && Reader.relayAccess().allowed) showPinPad(card)
                     }
                 }
             }
@@ -376,6 +418,8 @@ class MainActivity : Activity() {
 
     private fun showBackup(file: File) {
         lastViaChip = false
+        lastTranscript = emptyList()
+        shownFile = file
         val json = describe(file)
         if (json == null) return showError("El núcleo no pudo leer el respaldo.")
         if (json.has("error")) return showError(json.getString("error"))
@@ -419,6 +463,21 @@ class MainActivity : Activity() {
         content.addView(button("IMPRIMIR TICKET", filled = false) { showReceipt(json) }, below(12))
         if (lastViaChip && Reader.relayAccess().allowed) {
             content.addView(button("VERIFICAR NIP", filled = false) { showPinPad(json) }, below(10))
+        }
+        content.addView(button("EXPORTAR A EMVY", filled = false) {
+            val report = try {
+                EmvyExport.exportCard(this, shownFile, lastTranscript)
+            } catch (e: Exception) {
+                Log.e(TAG, "emvy export failed", e)
+                "Error: ${e.message}"
+            }
+            Log.i(TAG, "emvy export: ${report.lineSequence().firstOrNull() ?: "vacío"}")
+            showEmvyResult(report) { shownCard?.let { showCard(it) } ?: showHome() }
+        }, below(10))
+        shownFile?.let { file ->
+            content.addView(button("BORRAR RESPALDO", filled = false) {
+                confirmDelete(file, "BORRAR RESPALDO", file.name) { showHome() }
+            }, below(10))
         }
 
         val sections = json.getJSONArray("sections")
@@ -686,11 +745,328 @@ class MainActivity : Activity() {
         when {
             scan != null -> closeScan()
             onHome -> super.onBackPressed()
+            consoleOpen -> showHome()
+            optionsOpen -> showHome()
             pinOpen && card != null -> showCard(card)
             // From the receipt, back returns to the card it was made from.
             card != null && content.findViewWithTag<View>(RECEIPT) != null -> showCard(card)
             else -> showHome()
         }
+    }
+
+    // --------------------------------------------------------------------------------- options
+
+    private fun showOptions() {
+        onHome = false
+        optionsOpen = true
+        content.removeAllViews()
+        content.addView(backLink("INICIO") { showHome() })
+        content.addView(label("OPCIONES", 28f, Pulso.NEON, Weight.BOLD, 0.08f))
+        content.addView(label("// TEMA · RESPALDOS · EMVY", 11f, Pulso.MUTED, Weight.MONO, 0.08f).pad(top = 6))
+
+        content.addView(plate(Pulso.CYAN) {
+            addView(header("TEMA", Pulso.CYAN, Pulso.theme.name.uppercase()))
+            for (theme in Themes.ALL) {
+                val selected = theme == Pulso.theme
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    setPadding(0, dp(10), 0, dp(10))
+                    setOnClickListener { selectTheme(theme) }
+                }
+                val swatch = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(View(this@MainActivity).apply { setBackgroundColor(theme.void) }, LinearLayout.LayoutParams(dp(12), dp(18)))
+                    addView(View(this@MainActivity).apply { setBackgroundColor(theme.neon) }, LinearLayout.LayoutParams(dp(12), dp(18)))
+                    addView(View(this@MainActivity).apply { setBackgroundColor(theme.cyan) }, LinearLayout.LayoutParams(dp(12), dp(18)))
+                    background = CutPlate(resources.displayMetrics.density, theme.void, Pulso.LINE)
+                }
+                row.addView(swatch)
+                row.addView(label(theme.name, 14f, if (selected) Pulso.NEON else Pulso.TEXT,
+                    if (selected) Weight.BOLD else Weight.REGULAR).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) }
+                })
+                if (selected) row.addView(label("●", 12f, Pulso.NEON))
+                addView(row, below(2))
+                if (theme != Themes.ALL.last()) addView(hairline())
+            }
+            addView(label("El tema se guarda en la app y se aplica a todas las pantallas.", 11f, Pulso.MUTED).pad(top = 8))
+        }, below(14))
+
+        val files = backupsDir().listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
+        val bytes = files.sumOf { it.length() }
+        content.addView(plate(Pulso.CYAN) {
+            addView(header("RESPALDOS", Pulso.CYAN, files.size.toString().padStart(2, '0')))
+            addView(label("${files.size} archivos · ${bytes / 1024} KB", 16f, Pulso.TEXT, Weight.SEMIBOLD).pad(top = 10))
+            addView(label("Carpeta: ${backupsDir().absolutePath}", 11f, Pulso.MUTED, Weight.MONO).apply { setTextIsSelectable(true) }.pad(top = 6))
+            addView(label("Para borrar uno: mantenlo pulsado en la lista, o abre la tarjeta y usa BORRAR RESPALDO.", 12f, Pulso.MUTED).pad(top = 8))
+        }, below(14))
+
+        content.addView(button("BORRAR TODOS LOS RESPALDOS", filled = false) {
+            confirmDeleteAll(files.toList()) { showHome() }
+        }, below(12))
+
+        content.addView(plate(Pulso.LINE) {
+            addView(header("CARPETA EMVY", Pulso.CYAN))
+            addView(label(EmvyExport.projectDir(this@MainActivity).absolutePath, 12f, Pulso.TEXT, Weight.MONO).apply { setTextIsSelectable(true) }.pad(top = 8))
+            addView(label("Lo capturado se escribe aquí con el formato de proyecto de EMVy Controller (project.json, captures/, sessions/). Pásala con adb pull o desde el gestor de archivos.", 12f, Pulso.MUTED).pad(top = 6))
+        }, below(14))
+
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
+        content.addView(label("v$version · núcleo knowNFC", 10f, Pulso.FAINT, Weight.MONO, 0.08f).apply {
+            gravity = Gravity.END
+        }.pad(top = 18))
+    }
+
+    /** Applies and stores the picked theme, then redraws Options in the new palette. */
+    private fun selectTheme(theme: Theme) {
+        prefs.edit().putString(KEY_THEME, theme.id).apply()
+        Pulso.use(theme)
+        window.statusBarColor = Pulso.VOID
+        window.navigationBarColor = Pulso.VOID
+        root.invalidate()
+        Log.i(TAG, "theme selected: ${theme.id}")
+        showOptions()
+    }
+
+    private fun confirmDelete(file: File, title: String, name: String, done: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage("¿Borrar el respaldo $name? No se puede deshacer.")
+            .setNegativeButton("CANCELAR", null)
+            .setPositiveButton("BORRAR") { _, _ ->
+                val ok = runCatching { file.delete() }.getOrDefault(false)
+                Log.i(TAG, "delete backup: ok=$ok")
+                done()
+            }
+            .show()
+    }
+
+    private fun confirmDeleteAll(files: List<File>, done: () -> Unit) {
+        if (files.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("BORRAR TODOS LOS RESPALDOS")
+            .setMessage("¿Borrar ${files.size} respaldos? No se puede deshacer.")
+            .setNegativeButton("CANCELAR", null)
+            .setPositiveButton("BORRAR TODOS") { _, _ ->
+                var deleted = 0
+                for (f in files) if (runCatching { f.delete() }.getOrDefault(false)) deleted++
+                Log.i(TAG, "delete all backups: $deleted/${files.size}")
+                done()
+            }
+            .show()
+    }
+
+    private fun showEmvyResult(report: String, back: () -> Unit) {
+        onHome = false
+        content.removeAllViews()
+        content.addView(backLink("VOLVER") { back() })
+        content.addView(label("EMVY", 28f, Pulso.NEON, Weight.BOLD, 0.1f))
+        content.addView(label("// EXPORTACIÓN", 11f, Pulso.MUTED, Weight.MONO, 0.08f).pad(top = 6))
+        content.addView(plate(Pulso.CYAN) {
+            addView(header("ARCHIVOS ESCRITOS", Pulso.CYAN))
+            addView(label(report.ifEmpty { "No había nada que exportar." }, 13f, Pulso.TEXT, Weight.MONO).apply { setTextIsSelectable(true) }.pad(top = 10))
+            addView(label("Abre esa carpeta en EMVy Controller (o pásala con adb pull) para ver la captura y la sesión.", 12f, Pulso.MUTED).pad(top = 8))
+        }, below(16))
+    }
+
+    // --------------------------------------------------------------------------------- apdu console
+
+    private fun showApduConsole() {
+        onHome = false
+        consoleOpen = true
+        content.removeAllViews()
+        content.addView(backLink("INICIO") { showHome() })
+        content.addView(label("CONSOLA APDU", 28f, Pulso.NEON, Weight.BOLD, 0.08f))
+        content.addView(label("// APDUS CRUDOS · CHIP O NFC", 11f, Pulso.MUTED, Weight.MONO, 0.08f).pad(top = 6))
+
+        val status = label("", 11f, Pulso.CYAN, Weight.MONO)
+        val result = label("Sin envíos todavía.", 12f, Pulso.MUTED, Weight.MONO).apply { setTextIsSelectable(true) }
+
+        val targetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun targetKey(target: Reader.Target, text: String) = label(text, 13f,
+            if (apduTarget == target) Pulso.VOID else Pulso.CYAN, Weight.BOLD, 0.08f).apply {
+            background = CutPlate(resources.displayMetrics.density,
+                if (apduTarget == target) Pulso.NEON else Pulso.PANEL,
+                if (apduTarget == target) Pulso.NEON else Pulso.CYAN)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(12))
+            isClickable = true
+            setOnClickListener { apduTarget = target; showApduConsole() }
+        }
+        targetRow.addView(targetKey(Reader.Target.CHIP, "CHIP"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        targetRow.addView(targetKey(Reader.Target.NFC, "NFC"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        content.addView(targetRow, below(14))
+
+        val input = EditText(this).apply {
+            setTextColor(Pulso.TEXT)
+            setHintTextColor(Pulso.FAINT)
+            textSize = 14f
+            typeface = Typeface.MONOSPACE
+            hint = "00 A4 04 00 0E 32 50 41 59 2E 53 59 53 2E 44 44 46 30 31 00"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = CutPlate(resources.displayMetrics.density, Pulso.PANEL, Pulso.LINE)
+            minLines = 2
+        }
+        input.setText(consoleDraft)
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { consoleDraft = s?.toString() ?: "" }
+        })
+        content.addView(input, below(10))
+
+        // ---- common APDU quick picks (horizontal strip)
+        val presetScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((name, hex) in ApduPresets.COMMON) {
+            presetRow.addView(label(name, 11f, Pulso.CYAN, Weight.MONO, 0.06f).apply {
+                background = CutPlate(resources.displayMetrics.density, Pulso.PANEL, Pulso.LINE)
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                isClickable = true
+                setOnClickListener { input.setText(hex) }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+        }
+        presetScroll.addView(presetRow)
+        content.addView(presetScroll, below(8))
+
+        fun applyRaw(raw: Reader.Raw) {
+            if (!consoleOpen) return
+            if (raw.problem != null) {
+                status.setTextColor(Pulso.AMBER)
+                status.text = raw.problem
+                return
+            }
+            consoleTranscript = raw.exchanges
+            consoleAtr = raw.atr
+            val sb = StringBuilder()
+            raw.uid?.let { sb.append("UID  $it\n") }
+            raw.atr?.let { sb.append("ATR  $it\n") }
+            if (sb.isNotEmpty()) sb.append("\n")
+            for (ex in raw.exchanges) {
+                sb.append("> ${ex.command.joinToString("") { "%02X".format(it) }}\n")
+                val rsp = ex.response
+                if (rsp == null) {
+                    sb.append("< sin respuesta\n")
+                } else {
+                    val sw = "%02X%02X".format(rsp[rsp.size - 2], rsp[rsp.size - 1])
+                    sb.append("< ${rsp.joinToString(" ") { "%02X".format(it) }}   [$sw]\n")
+                }
+            }
+            status.setTextColor(Pulso.CYAN)
+            status.text = "${raw.exchanges.size} intercambio(s)"
+            result.setTextColor(Pulso.TEXT)
+            result.text = sb.toString()
+        }
+
+        // ---- mutations: field sweeps + random perturbations of the command in the box
+        content.addView(plate(Pulso.LINE) {
+            addView(header("MUTACIONES", Pulso.CYAN, if (consoleMutations.isEmpty()) "" else consoleMutations.size.toString().padStart(2, '0')))
+            addView(label("Genera variantes de la APDU del campo: barre CLA, INS, P1, P2 y Le, más 12 al azar. Lo que la app bloquea (PIN, GENERATE AC) no se genera.", 12f, Pulso.MUTED).pad(top = 8))
+            addView(button("GENERAR MUTACIONES", filled = false) {
+                val token = input.text.toString().split(Regex("\\s+")).firstOrNull { it.isNotEmpty() }
+                val base = token?.let { t ->
+                    val clean = t.filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+                    if (clean.length < 8 || clean.length % 2 != 0) null
+                    else ByteArray(clean.length / 2) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+                }
+                if (base == null) {
+                    status.setTextColor(Pulso.DANGER)
+                    status.text = "Escribe o elige una APDU base válida (hex, 4 bytes o más)."
+                    return@button
+                }
+                consoleMutations = try { ApduMutations.generate(base) } catch (e: Exception) { emptyList() }
+                consoleMutationNote = if (consoleMutations.isEmpty()) "No salió ninguna mutación permitida."
+                    else "Toca una para cargarla en el campo, o manda todas."
+                Log.i(TAG, "mutations: base=${base.size}B generated=${consoleMutations.size}")
+                showApduConsole()
+            }, below(10))
+            if (consoleMutationNote.isNotEmpty()) addView(label(consoleMutationNote, 11f, Pulso.CYAN, Weight.MONO).pad(top = 8))
+            for ((i, m) in consoleMutations.withIndex()) {
+                val h = m.joinToString("") { "%02X".format(it) }
+                addView(label("${(i + 1).toString().padStart(2, '0')}  $h", 11f, Pulso.TEXT, Weight.MONO).apply {
+                    isClickable = true
+                    setOnClickListener { input.setText(h); consoleDraft = h }
+                }.pad(top = 6))
+            }
+        }, below(12))
+
+        if (consoleMutations.isNotEmpty()) {
+            content.addView(button("ENVIAR TODAS (${consoleMutations.size})", filled = true) {
+                val batch = consoleMutations
+                status.setTextColor(Pulso.CYAN)
+                status.text = "ENVIANDO ${batch.size}…"
+                val target = apduTarget
+                thread(name = "apdu-batch") {
+                    val raw = try {
+                        Reader.raw(target, batch, waitMs = 8_000)
+                    } catch (e: Throwable) {
+                        Reader.Raw(null, null, emptyList(), "La consola falló: ${e.message}.")
+                    }
+                    Log.i(TAG, "apdu batch: target=$target apdus=${batch.size} exchanges=${raw.exchanges.size} problem=${raw.problem}")
+                    runOnUiThread { applyRaw(raw) }
+                }
+            }, below(10))
+            content.addView(button("LIMPIAR MUTACIONES", filled = false) {
+                consoleMutations = emptyList()
+                consoleMutationNote = ""
+                showApduConsole()
+            }, below(10))
+        }
+
+        content.addView(button("ENVIAR", filled = true) {
+            val tokens = input.text.toString().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val parsed = ArrayList<ByteArray>()
+            var bad: String? = null
+            for (token in tokens) {
+                val clean = token.filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+                if (clean.length < 8 || clean.length % 2 != 0) { bad = token; break }
+                parsed.add(ByteArray(clean.length / 2) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() })
+            }
+            if (bad != null) {
+                status.setTextColor(Pulso.DANGER)
+                status.text = "APDU inválido: $bad (hex, al menos 4 bytes)"
+                return@button
+            }
+            if (parsed.isEmpty()) {
+                status.setTextColor(Pulso.DANGER)
+                status.text = "Escribe al menos un APDU hex."
+                return@button
+            }
+            status.setTextColor(Pulso.CYAN)
+            status.text = "ENVIANDO…"
+            val target = apduTarget
+            thread(name = "apdu-console") {
+                val raw = try {
+                    Reader.raw(target, parsed, waitMs = 8_000)
+                } catch (e: Throwable) {
+                    Reader.Raw(null, null, emptyList(), "La consola falló: ${e.message}.")
+                }
+                Log.i(TAG, "apdu console: target=$target apdus=${parsed.size} exchanges=${raw.exchanges.size} problem=${raw.problem}")
+                runOnUiThread { applyRaw(raw) }
+            }
+        }, below(12))
+        content.addView(status, below(6))
+        content.addView(plate(Pulso.LINE) {
+            addView(header("RESPUESTA", Pulso.CYAN))
+            addView(result.pad(top = 8))
+        }, below(10))
+        content.addView(button("EXPORTAR SESIÓN A EMVY", filled = false) {
+            if (consoleTranscript.isEmpty()) {
+                status.setTextColor(Pulso.AMBER)
+                status.text = "No hay intercambios que exportar."
+                return@button
+            }
+            val report = try {
+                EmvyExport.exportSession(this, consoleTranscript, consoleAtr)
+            } catch (e: Exception) {
+                "Error: ${e.message}"
+            }
+            showEmvyResult(report) { showApduConsole() }
+        }, below(10))
+        content.addView(note("Los APDUs van tal cual a la tarjeta. La app sigue bloqueando comandos de PIN (VERIFY/CHANGE) y de pago (GENERATE AC)."), below(10))
     }
 
     // --------------------------------------------------------------------------------- pieces
@@ -747,6 +1123,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val TAG = "knownfc"
+        const val KEY_THEME = "theme"
         const val PICK_FILE = 1
         const val RECEIPT = "receipt"
         const val SCAN_CANCEL = "scan-cancel"
