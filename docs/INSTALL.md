@@ -13,8 +13,9 @@ Why: the terminal has no standard Android NFC (its readers sit behind a secure p
 Android reserves hotspot control for system apps. `DEVICE.md` has the measurements.
 
 Flashing a payment terminal is at your own risk and can leave the unit unusable. Use a unit you
-own. Sigint only reads and decodes cards; it does not write, clone or emulate them, and it shows
-payment card numbers truncated.
+own, and only cards you own: Sigint is a lab tool, and since 0.6.0 it can send a PIN to a chip,
+send raw commands and export full card data (see `apps/knownfc/README.md`). It does not write,
+clone or emulate cards.
 
 ## Path A: install the released APKs (recommended)
 

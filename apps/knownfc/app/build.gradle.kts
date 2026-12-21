@@ -12,8 +12,8 @@ android {
         // The only target is the Clip Total 3 running AOSP 15 (API 35); see docs/DEVICE.md.
         minSdk = 35
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.5.1"
+        versionCode = 9
+        versionName = "0.6.0"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -44,6 +44,7 @@ android {
 
 dependencies {
     implementation(project(":posil"))
+    testImplementation("junit:junit:4.13.2")
 }
 
 // The Rust core is built by tools/build-rust.sh into src/main/jniLibs before the APK is packaged.

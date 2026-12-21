@@ -135,6 +135,16 @@ class PiccTest {
         assertEquals(1, daemon.commands().count { it == Posil.PICC_APDU })
         assertNotNull(Apdu.refusal(hex("0020")))
         assertNull(Apdu.refusal(hex("00A4040000")))
+
+        // chip + NIP: VERIFY plaintext offline PIN only with the explicit opt-in
+        val verify = Apdu.verifyPlain(Apdu.pinBlockFormat2("1234".toCharArray()))
+        assertArrayEquals(hex("0020008008 241234FFFFFFFFFF"), verify)
+        assertNotNull(Apdu.refusal(verify))
+        assertNull(Apdu.refusal(verify, allowPinVerify = true))
+        assertNotNull(Apdu.refusal(hex("0024008008 241234FFFFFFFFFF"), allowPinVerify = true)) // CHANGE never
+        assertNotNull(Apdu.refusal(hex("0020008108 241234FFFFFFFFFF"), allowPinVerify = true)) // P2 != 0x80
+        assertNotNull(Apdu.refusal(hex("0020008004 241234FF"), allowPinVerify = true))         // wrong Lc
+        assertArrayEquals(hex("25 12 34 5F FF FF FF FF"), Apdu.pinBlockFormat2("12345".toCharArray()))
     }
 }
 

@@ -30,20 +30,58 @@ object Apdu {
      * whatever the class: PIN handling (VERIFY, CHANGE and RESET of reference data) and the
      * commands that take part in a payment (INTERNAL AUTHENTICATE, GENERATE AC). Extend
      * deliberately; nothing here may ever send a PIN to a card.
+     *
+     * [allowPinVerify] is the single, narrow exception for the app's "chip + NIP" flow: a VERIFY
+     * of an offline plaintext PIN (`00 20 00 80 08 <8-byte block>`). CHANGE/RESET, any other
+     * P1/P2 and enciphered PIN formats stay refused, and the default is still refusal.
      */
-    fun refusal(command: ByteArray): String? {
+    fun refusal(command: ByteArray, allowPinVerify: Boolean = false): String? {
         if (command.size < 4) return "APDU shorter than a header"
-        return when (command[1].toInt() and 0xff) {
+        val ins = command[1].toInt() and 0xff
+        if (allowPinVerify && ins == 0x20) {
+            val plainOffline = (command[0].toInt() and 0xff) == 0x00 &&
+                (command[2].toInt() and 0xff) == 0x00 &&
+                (command[3].toInt() and 0xff) == 0x80 &&
+                command.size == 13 && (command[4].toInt() and 0xff) == 0x08
+            return if (plainOffline) null
+            else "only plaintext offline PIN VERIFY (00 20 00 80 08 <block>) is allowed"
+        }
+        return when (ins) {
             0x20, 0x24, 0x2C -> "PIN commands are never sent to a card"
             0x88, 0xAE -> "authentication and cryptogram commands are not sent"
             else -> null
         }
     }
 
-    internal fun channel(client: PosilClient, cmd: Int) = ApduChannel { command ->
-        refusal(command)?.let { throw PosilException(PosilException.Reason.REFUSED, it) }
+    internal fun channel(client: PosilClient, cmd: Int, allowPinVerify: Boolean = false) = ApduChannel { command ->
+        refusal(command, allowPinVerify)?.let { throw PosilException(PosilException.Reason.REFUSED, it) }
         val reply = client.request(cmd, ParcelOut().bytes(command).toByteArray(), 5_000)
         reply.body.data?.takeIf { reply.ok && it.size >= 2 }
+    }
+
+    /**
+     * ISO 9564-1 format 2 block for an offline plaintext PIN: nibble `2` + digit count, the digits
+     * packed in BCD, `F` filler to 8 bytes (4-digit 1234 -> `24 12 34 FF FF FF FF FF`).
+     */
+    fun pinBlockFormat2(pin: CharArray): ByteArray {
+        require(pin.size in 4..12) { "PIN length must be 4..12 digits" }
+        require(pin.all { it in '0'..'9' }) { "PIN must be digits only" }
+        val block = ByteArray(8) { 0xFF.toByte() }
+        block[0] = ((0x20 or pin.size) and 0xFF).toByte()
+        var i = 0
+        while (i < pin.size) {
+            val hi = pin[i] - '0'
+            val lo = if (i + 1 < pin.size) pin[i + 1] - '0' else 0x0F
+            block[1 + i / 2] = ((hi shl 4) or lo).toByte()
+            i += 2
+        }
+        return block
+    }
+
+    /** VERIFY for an offline plaintext PIN (P2 = 0x80). Pairs with [pinBlockFormat2]. */
+    fun verifyPlain(pinBlock: ByteArray): ByteArray {
+        require(pinBlock.size == 8) { "PIN block must be 8 bytes" }
+        return byteArrayOf(0x00, 0x20, 0x00, 0x80.toByte(), 0x08) + pinBlock
     }
 }
 
@@ -166,7 +204,11 @@ object Icc {
      *
      * @throws ReaderException when a card is present but does not answer the reset
      */
-    fun <T : Any> readIfPresent(client: PosilClient, block: (atr: ByteArray, ApduChannel) -> T): T? = client.session {
+    fun <T : Any> readIfPresent(
+        client: PosilClient,
+        allowPinVerify: Boolean = false,
+        block: (atr: ByteArray, ApduChannel) -> T,
+    ): T? = client.session {
         val selected = client.request(Posil.ICC_SELECT_SLOT, ParcelOut().bytes(byteArrayOf(CUSTOMER_SLOT)).toByteArray())
         if (!selected.ok) return@session null
         try {
@@ -177,7 +219,7 @@ object Icc {
             if (!opened.ok || atr == null) {
                 throw ReaderException(ReaderException.Problem.OPEN_FAILED, "ICC_OPEN error ${opened.error} code ${opened.body.code}")
             }
-            block(atr, Apdu.channel(client, Posil.ICC_APDU))
+            block(atr, Apdu.channel(client, Posil.ICC_APDU, allowPinVerify))
         } finally {
             runCatching { client.request(Posil.ICC_CLOSE, timeoutMs = 3_000) }
         }

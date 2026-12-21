@@ -78,3 +78,27 @@ adb -s <serial> logcat -d | grep "knownfc.*selftest"
 Pinned: Gradle 9.9.4 (wrapper, with distribution checksum), Android Gradle Plugin 9.5.3,
 `compileSdk` 36, build-tools 36.0.0, `minSdk`/`targetSdk` 35, JDK 21, NDK 27.3.13750724,
 Rust 1.100.1. Builds are signed with the stable key when it is present on the machine.
+
+## Lab features (0.6.0)
+
+Sigint is a lab tool for cards you own. Since 0.6.0 it does more than read, and some of it can
+change a card's state. Contributed by @Glitchboi-sudo.
+
+- **One scan button.** Reads the chip if a card is in the slot; otherwise watches the contactless
+  reader and the stripe reader together and follows whichever answers first.
+- **Chip + NIP.** After a chip read, a PIN typed in the app is sent to the card as an offline
+  plaintext VERIFY (`00 20 00 80 08 <block>`). **Every wrong attempt uses up the card's PIN try
+  counter; at zero the card's offline PIN is blocked.** The PIN is not stored or logged. The
+  shared reader code still refuses every other PIN command, and this one unless the caller opts in.
+- **APDU console.** Sends raw commands to the chip or the contactless card, with presets and a
+  generator of variations of a command. Some commands change the card: GET PROCESSING OPTIONS
+  starts a transaction and advances the card's counter. PIN commands and GENERATE AC stay refused.
+- **EMVy export.** Writes a project for EMVy Controller under
+  `Android/data/cc.iwakura.knownfc/files/emvy/`. **These files hold the full card number, track 2
+  equivalent data, expiry and cardholder name, and the raw answers.** Treat them like the card
+  itself; never commit them.
+- Themes, and deleting one backup or all of them.
+
+Verified on the unit after the merge: self-test, a scan with no card (both readers opened, clean
+error after 25 s), and the console and options screens opening. The PIN check, the console
+against a card and the export were tested by their author, not re-tested here.

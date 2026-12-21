@@ -5,7 +5,7 @@ One row per app for the Clip Total 3. Apps here share one base (`tools/`, `docs/
 
 | App | Package | Repo | Maintained by | Status |
 |---|---|---|---|---|
-| Sigint (knowNFC for Android) | `cc.iwakura.knownfc` | `apps/knownfc` in this repo | this repository | 2026-12-21: `0.5.1`. Reads contactless (Type A and B), contact chip and magnetic stripe, prints receipts; verified on the unit. Needs the image to admit it to the readers. |
+| Sigint (knowNFC for Android) | `cc.iwakura.knownfc` | `apps/knownfc` in this repo | this repository | 2026-12-21: `0.6.0`. Reads contactless (Type A and B), contact chip and magnetic stripe, prints receipts. Lab features: offline PIN check on the chip, raw APDU console, EMVy export, themes. Needs the image to admit it to the readers. |
 | Wired (Wi-Fi access point) | `cc.iwakura.wired` | `apps/wired` in this repo | this repository | 2026-12-21: `0.1.2`, installed by the image as a privileged app. On/off, name, passphrase, band and QR verified on the unit; a real client browsing is not verified yet. |
 | POS Test | `com.clip.postest` | `~/Code/total3-backup-kit/sources/app` | firmware owner | Ships in the lab image. The only app allowed to use the readers today. Not ours. |
 
