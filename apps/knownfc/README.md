@@ -17,9 +17,9 @@ All four are from the device itself. The card is a made-up one the app's self-te
   <img src="../../docs/screenshots/receipt.png" width="200" alt="Receipt preview before printing">
 </p>
 
-## Status (2026-12-20)
+## Status (2026-12-21)
 
-Version `0.5.0`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.
+Version `0.6.2`. The app is shown on the device as **Sigint** (user request, 2026-12-20); the package id stays `cc.iwakura.knownfc` because the system image will admit the app by that id.
 
 - Opens knowNFC backups (and `nfcprobe` FeliCa dumps) and shows the same reports as the desktop
   app. The decoding is the desktop's Rust code, built as a native library (`core/`).
@@ -51,9 +51,8 @@ are rows, not fixed-width text.
 ## Layout
 
 - `app/`: Kotlin UI (`MainActivity`), look (`Pulso`), reader access check (`Reader`), JNI declarations (`Core`).
-- `core/`: Rust crate `knownfc-core`. It compiles knowNFC's library modules from the desktop
-  checkout, which must be at `~/Code/knowNFC` (a sibling of this repository), without modifying
-  it. `src/present.rs` turns a capture into sections; `src/reading.rs` reads a card through any
+- `core/`: Rust crate `knownfc-core`. It compiles knowNFC's library modules from the submodule
+  `third_party/knowNFC` (`git submodule update --init`), without modifying them. `src/present.rs` turns a capture into sections; `src/reading.rs` reads a card through any
   APDU channel (and adapts a contact chip's directory); `src/android.rs` is the JNI bridge.
 
 ## Build and run
