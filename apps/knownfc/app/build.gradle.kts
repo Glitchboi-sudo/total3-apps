@@ -31,6 +31,8 @@ android {
         }
         buildTypes {
             getByName("debug") { signingConfig = signingConfigs.getByName("house") }
+            // The published APK is the release build: not debuggable.
+            getByName("release") { signingConfig = signingConfigs.getByName("house") }
         }
     }
 

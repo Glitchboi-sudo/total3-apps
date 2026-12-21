@@ -66,6 +66,11 @@ apksigner verify --print-certs apps/knownfc/app/build/outputs/apk/debug/app-debu
 
 The alias must be `total3apps` (the Gradle files name it). Give that SHA-256 to the image build.
 
+**State on 2026-12-21:** Sigint's native core is pinned to a knowNFC commit that is not on
+knowNFC's GitHub yet, so `git clone --recurse-submodules` cannot fetch it and Sigint cannot be
+built from a fresh clone until it is published there. Wired builds on its own
+(`git clone` without submodules is enough for it).
+
 Tests that need no hardware:
 
 ```

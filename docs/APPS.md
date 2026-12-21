@@ -1,12 +1,12 @@
 # Apps
 
-One row per app for the Clip Total 3. Each app other than knowNFC lives in its own repo and
-session and reuses this base (`tools/`, `docs/DEVICE.md`, `shared/`).
+One row per app for the Clip Total 3. Apps here share one base (`tools/`, `docs/DEVICE.md`,
+`shared/`); an app kept in another repository reuses it the same way.
 
-| App | Package | Repo | Session | Status |
+| App | Package | Repo | Maintained by | Status |
 |---|---|---|---|---|
-| Sigint (knowNFC for Android) | `cc.iwakura.knownfc` | `apps/knownfc` in this repo | `total3apps` (Rachael) | 2026-12-20: `0.5.0` installed on the unit, shown as "Sigint". Reads contactless cards (Type A and B), contact chips and magnetic stripes, prints a receipt and animates the front display, all verified on the unit; opens backups with the desktop decoders. |
-| Wired (Wi-Fi access point) | `cc.iwakura.wired` | `apps/wired` in this repo | `total3apps` (Rachael) | 2026-12-21: `0.1.1`, installed by the image as a privileged app. On/off, name, passphrase, band and QR verified on the unit; a real client browsing is not verified yet. |
+| Sigint (knowNFC for Android) | `cc.iwakura.knownfc` | `apps/knownfc` in this repo | this repository | 2026-12-21: `0.5.1`. Reads contactless (Type A and B), contact chip and magnetic stripe, prints receipts; verified on the unit. Needs the image to admit it to the readers. |
+| Wired (Wi-Fi access point) | `cc.iwakura.wired` | `apps/wired` in this repo | this repository | 2026-12-21: `0.1.2`, installed by the image as a privileged app. On/off, name, passphrase, band and QR verified on the unit; a real client browsing is not verified yet. |
 | POS Test | `com.clip.postest` | `~/Code/total3-backup-kit/sources/app` | firmware owner | Ships in the lab image. The only app allowed to use the readers today. Not ours. |
 
 ## Starting a new app from this base
