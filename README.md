@@ -19,6 +19,8 @@ All four are from the device itself. The card is a made-up one the app's self-te
 
 - `apps/knownfc/`: Sigint, knowNFC for Android: reads and decodes cards with the terminal's readers.
 - `apps/wired/`: Wired, the terminal as a Wi-Fi access point.
+- `apps/emvy/`: EMVy Controller TPV: EMV reader (discovery, TLV explorer, security, APDU console,
+  chip+NIP, SAM probe, EMVy project export) through Lab Master's POSIL agent.
 - `third_party/knowNFC`: the desktop app whose decoders Sigint compiles, pinned as a submodule.
 - `docs/DEVICE.md`: measured facts about the device. Read it first: the card readers are not
   standard Android NFC.
