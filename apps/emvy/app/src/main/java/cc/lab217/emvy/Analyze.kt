@@ -41,13 +41,18 @@ object Analyze {
                 if (o.caKeyBits != null) append("clave CA ~${o.caKeyBits} bits · emisor ~${o.issuerKeyBits ?: "?"} bits")
             }.trim()
             out.add("ODA (autenticación offline)" to odaTxt)
-            certReport?.let { out.add("Certificado del emisor (clave CA)" to it) }
+            certReport?.takeIf { it.isNotBlank() }?.let { out.add("Cadena de certificados (CA → emisor → tarjeta)" to it) }
             if (findings.isNotEmpty()) out.add("Hallazgos" to findings.joinToString("\n") { "! $it" })
             return out
         }
     }
 
-    fun assess(tlvs: List<Tlv>, rid: String = "", caKeys: List<Settings.CaKey> = emptyList()): Assessment {
+    fun assess(
+        tlvs: List<Tlv>,
+        rid: String = "",
+        caKeys: List<Settings.CaKey> = emptyList(),
+        app: AppDump? = null,
+    ): Assessment {
         fun find(tag: String): ByteArray? = tlvs.firstNotNullOfOrNull { it.find(tag) }?.value
         val aipBytes = find("82") ?: ByteArray(0)
         val aip = Bits.decodeAip(aipBytes)
@@ -55,7 +60,10 @@ object Analyze {
         val ttq = find("9F66")?.let { Bits.decodeTtq(it) } ?: emptyList()
         val cvm = find("8E")?.let { Cvm.parseList(it) }
         val oda = Oda.report(tlvs)
-        val cert = if (rid.isNotEmpty() && caKeys.isNotEmpty()) Oda.verifyIssuerCert(tlvs, rid, caKeys) else null
+        // The whole chain when the application is at hand (it carries the AFL and the records
+        // the certificates sign); the single-certificate check otherwise.
+        val cert = if (app != null) Oda.verifyChain(app, tlvs, caKeys).joinToString("\n")
+        else if (rid.isNotEmpty()) Oda.verifyIssuerCert(tlvs, rid, Capk.merged(caKeys)) else null
         val findings = ArrayList<String>()
         cvm?.let { findings.addAll(it.risks()) }
         findings.addAll(oda.notes)

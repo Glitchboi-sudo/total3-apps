@@ -527,7 +527,7 @@ object Reader {
     fun receiptText(result: ReadResult): String {
         val d = result.dump
         val sb = StringBuilder()
-        sb.append("EMVy CONTROLLER · LAB217\n")
+        sb.append("EMVy AR · LAB217\n")
         sb.append("CLIP TOTAL 3 · LECTURA ${result.kind.uppercase()}\n")
         sb.append("--------------------------------\n")
         if (result.kind == "banda") {
@@ -570,5 +570,48 @@ object Reader {
         val head = p.take(6)
         val tail = p.takeLast(4)
         return (head + "•".repeat(maxOf(0, p.length - 10)) + tail).chunked(4).joinToString(" ")
+    }
+
+    /**
+     * Profile sweep over one AID: opens a session, reads the application once per terminal
+     * profile and reports what changed. Same commands as a normal read, asked several times
+     * with a different terminal identity each round.
+     */
+    fun sweepProfiles(
+        aid: String,
+        contactless: Boolean,
+        settings: Settings = Settings(),
+        onStage: (String) -> Unit,
+    ): Sweep.Result {
+        onStage("ABRIENDO LECTOR…")
+        val opened = try {
+            if (contactless) Agent.open("picc", waitMs = 25_000) else Agent.open("icc")
+        } catch (e: Agent.Down) {
+            throw Failure(downMessage(e))
+        }
+        if (!opened.optBoolean("ok")) {
+            throw Failure("No se pudo abrir el lector para el barrido: ${opened.optString("error")}")
+        }
+        val sid = opened.getString("sid")
+        try {
+            val send = Transceiver(RawTransport { cmd -> agentExchange(sid, cmd) }, ArrayList())
+            return Sweep.run(
+                aid = aid,
+                base = settings.profileMap(),
+                onStep = { name -> onStage("PERFIL: ${name.uppercase()}") },
+                read = { profile ->
+                    try {
+                        Emv.exploreApplication(
+                            send, aid, profile, source = "sweep",
+                            getData = settings.getDataSweep, wantLog = false, sweep = false,
+                        ).app
+                    } catch (_: Exception) {
+                        null
+                    }
+                },
+            )
+        } finally {
+            Agent.close(sid)
+        }
     }
 }

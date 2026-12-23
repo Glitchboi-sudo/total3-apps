@@ -8,12 +8,12 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "cc.lab217.emvy"
+        applicationId = "cc.lab217.emvyar"
         // The only target is the Clip Total 3 running AOSP 15 (API 35); see ../../docs/DEVICE.md.
         minSdk = 35
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.6.0"
     }
 
     compileOptions {

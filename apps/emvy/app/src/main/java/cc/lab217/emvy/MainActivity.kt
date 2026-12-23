@@ -10,6 +10,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -130,35 +131,300 @@ class MainActivity : Activity() {
         scanSeq++
         screen = "home"
         content.removeAllViews()
-        content.addView(label("EMVY CONTROLLER", 32f, Pal.TEXT, Weight.BOLD, 0.08f))
-        content.addView(label("LECTOR EMV · CLIP TOTAL 3 · LAB217", 10f, Pal.MUTED, Weight.MONO, 0.1f).pad(top = 4))
         if (bridge == null) refreshBridge()
 
-        val accent = when (bridge) {
-            true -> Pal.ACCENT
-            false -> Pal.DANGER
-            null -> Pal.LINE
-        }
-        val bridgeText = when (bridge) {
-            true -> "activo"
-            false -> "sin respuesta"
-            null -> "comprobando…"
-        }
-        content.addView(plate(accent) {
-            addView(header("PUENTE DE LECTORES"))
-            addView(label("Lab Master · agente POSIL 127.0.0.1:9091", 11f, Pal.MUTED, Weight.MONO).pad(top = 8))
-            addView(label(bridgeText, 16f, if (bridge == true) Pal.ACCENT else if (bridge == false) Pal.DANGER else Pal.MUTED, Weight.BOLD).pad(top = 4))
-            addView(label("La imagen no incluye esta app en posrelay: las lecturas pasan por el puente de Lab Master. Activa su mosaico AGENTE.", 11f, Pal.FAINT).pad(top = 8))
-            if (bridge == false) addView(button("ABRIR LAB MASTER", false) { openLabMaster() }, below(10))
-        }, below(16))
+        // Masthead: name, what this is, and the build, on one accent rule.
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(14))
+            addView(label("EMVy AR", 34f, Pal.TEXT, Weight.BOLD, 0.06f))
+            addView(label("LECTOR EMV · CLIP TOTAL 3 · LAB217", 10f, Pal.FAINT, Weight.MONO, 0.12f).pad(top = 2))
+            addView(View(this@MainActivity).apply {
+                setBackgroundColor(Pal.ACCENT)
+                layoutParams = LinearLayout.LayoutParams(dp(56), dp(3)).also { it.topMargin = dp(10) }
+            })
+        })
 
-        content.addView(button("LEER TARJETA", true) { showScan() }, below(12))
-        content.addView(button("SIM / USIM", false) { showSim() }, below(10))
-        content.addView(button("CONSOLA APDU", false) { showApduConsole() }, below(10))
-        content.addView(button("CAPTURAS (${Store.listCaptures(this).size})", false) { showCaptures() }, below(10))
-        content.addView(button("SAM / PSAM", false) { showSam() }, below(10))
-        content.addView(button("CONFIGURACIÓN", false) { showConfig() }, below(10))
-        content.addView(note("Solo tarjetas y equipos propios, en laboratorio. Lector: no abre transacciones ni envía GENERATE AC (bloqueo de tarjetas). EMV + NFC (Calypso, NDEF) + SIM/USIM."), below(16))
+        // Bridge state as one compact line; it only grows when something is wrong.
+        val bridgeColor = when (bridge) { true -> Pal.ACCENT; false -> Pal.DANGER; else -> Pal.MUTED }
+        val bridgeText = when (bridge) { true -> "PUENTE ACTIVO"; false -> "PUENTE CAÍDO"; else -> "COMPROBANDO…" }
+        content.addView(statusRow(bridgeText, "Lab Master · 127.0.0.1:9091", bridgeColor) {
+            if (bridge == false) openLabMaster() else refreshBridge()
+        }, below(0))
+        if (bridge == false) {
+            content.addView(note("Las lecturas pasan por el agente de Lab Master: esta app no está admitida en posrelay. Abre Lab Master y enciende su mosaico AGENTE."), below(8))
+        }
+
+        content.addView(groupTitle("LECTURA"), below(18))
+        content.addView(tile("LEER TARJETA", "Chip, sin contacto y banda. Descubre AID, lee la AFL y analiza.", true) { showScan() }, below(8))
+        content.addView(tile("CAPTURAS", "${Store.listCaptures(this).size} guardadas · abre, compara y exporta a proyecto EMVy") { showCaptures() }, below(8))
+
+        content.addView(groupTitle("HERRAMIENTAS"), below(18))
+        content.addView(tile("CONSOLA APDU", "Envía comandos a mano, con presets y mutaciones") { showApduConsole() }, below(8))
+        content.addView(tile("SIM / USIM", "Ficheros de la SIM por el ayudante root, o SIM en la ranura de chip") { showSim() }, below(8))
+        content.addView(tile("SAM / PSAM", "Sondea las cuatro ranuras y abre consola contra una") { showSam() }, below(8))
+
+        content.addView(groupTitle("TERMINAL"), below(18))
+        content.addView(tile("PED · LLAVES", "Inventario del PED y operaciones con sus llaves: azar, MAC/cripto DUKPT y consola.") { showPed() }, below(8))
+        content.addView(tile("CONFIGURACIÓN", "Perfil de terminal, claves CA, patrones de búsqueda y opciones de lectura") { showConfig() }, below(8))
+
+        content.addView(note("Sólo tarjetas y equipos propios, en laboratorio. No abre transacciones: GENERATE AC e INTERNAL AUTHENTICATE no se envían."), below(18))
+    }
+
+
+    // ------------------------------------------------------------------------------- ui pieces
+
+    /** Section heading above a group of tiles. */
+    private fun groupTitle(title: String): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(label(title, 10f, Pal.FAINT, Weight.BOLD, 0.18f))
+        addView(View(this@MainActivity).apply {
+            setBackgroundColor(Pal.LINE_DIM)
+            layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f).also {
+                it.leftMargin = dp(10); it.topMargin = dp(6)
+            }
+        })
+    }
+
+    /**
+     * A menu entry with its own one-line explanation. A list of bare uppercase buttons makes the
+     * operator remember what each one does; a subtitle costs one line and removes the guesswork.
+     */
+    private fun tile(title: String, subtitle: String, primary: Boolean = false, action: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(if (primary) Pal.RAISED else Pal.PANEL, if (primary) Pal.ACCENT else Pal.LINE)
+            setPadding(dp(14), dp(13), dp(12), dp(13))
+            isClickable = true
+            addView(View(this@MainActivity).apply {
+                setBackgroundColor(if (primary) Pal.ACCENT else Pal.ACCENT_DIM)
+                layoutParams = LinearLayout.LayoutParams(dp(3), dp(30)).also { it.rightMargin = dp(12) }
+            })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(label(title, 15f, if (primary) Pal.TEXT else Pal.TEXT, Weight.BOLD, 0.06f))
+                addView(label(subtitle, 11f, Pal.MUTED).pad(top = 3))
+            })
+            addView(label("›", 20f, if (primary) Pal.ACCENT else Pal.FAINT, Weight.BOLD))
+            setOnClickListener { action() }
+        }
+
+    /** One-line state with a coloured dot; tapping it retries or opens what is missing. */
+    private fun statusRow(title: String, detail: String, color: Int, action: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(Pal.PANEL, Pal.LINE_DIM)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            isClickable = true
+            addView(View(this@MainActivity).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).also { it.rightMargin = dp(10) }
+            })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(label(title, 11f, color, Weight.BOLD, 0.12f))
+                addView(label(detail, 10f, Pal.FAINT, Weight.MONO).pad(top = 2))
+            })
+            setOnClickListener { action() }
+        }
+
+    // -------------------------------------------------------------------------------- ped keys
+
+    private var pedGroup = "1"
+    private var pedType = "0"
+    private var pedMode = "0"
+    private var pedIv = ""
+    private var pedData = "3132333435363738"
+
+    private fun showPed() {
+        screen = "ped"
+        content.removeAllViews()
+        content.addView(backLink("INICIO") { showHome() })
+        content.addView(label("PED · LLAVES DEL TERMINAL", 22f, Pal.TEXT, Weight.BOLD, 0.06f).pad(top = 10))
+        content.addView(
+            note(
+                "Pruebas con las llaves cargadas en el procesador seguro (grupo DUKPT, KCV, azar). " +
+                    "El agente llega a /dev/socket/posild por labrootd. No escribe, no borra y no cambia " +
+                    "llaves: el SP opera con las suyas y devuelve KCV, KSN y criptogramas. DUKPT consume " +
+                    "un paso del contador KSN (vuelve en la respuesta)."
+            ),
+            below(10),
+        )
+        val status = label("", 12f, Pal.MUTED, Weight.MONO)
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun addOutcome(title: String, rows: List<Pair<String, String>>) {
+            runOnUiThread {
+                results.addView(plate {
+                    addView(label(title.uppercase(), 10f, Pal.ACCENT, Weight.SEMIBOLD, 0.12f))
+                    for ((heading, value) in rows) {
+                        addView(label(heading.uppercase(), 10f, Pal.ACCENT, Weight.SEMIBOLD, 0.12f).pad(top = 10))
+                        addView(label(value, 13f, Pal.TEXT).apply { setTextIsSelectable(true) }.pad(top = 2))
+                    }
+                }, below(12))
+            }
+        }
+        content.addView(button("INVENTARIAR PED", true) {
+            status.text = "consultando…"
+            thread(name = "ped-inventory") {
+                val rows = try {
+                    Ped.report(Ped.inventory(onStep = { step -> runOnUiThread { status.text = step } }))
+                } catch (e: Ped.Unsupported) {
+                    listOf("No disponible" to (e.message ?: ""))
+                } catch (e: Exception) {
+                    listOf("Error" to (e.message ?: e.javaClass.simpleName))
+                }
+                runOnUiThread { status.text = "" }
+                addOutcome("Inventario", rows)
+            }
+        }, below(12))
+
+        fun field(title: String, initial: String, onChange: (String) -> Unit) {
+            content.addView(label(title, 10f, Pal.ACCENT, Weight.SEMIBOLD, 0.12f).pad(top = 10))
+            content.addView(editField(initial, initial, onChange), below(4))
+        }
+        field("GRUPO DUKPT", pedGroup) { pedGroup = it }
+        field("TIPO  ·  0 MAC · 1 DATA_REQUEST · 2 DATA_RESPONSE · 3 PIN", pedType) { pedType = it }
+        field("MODO  ·  0 / 1", pedMode) { pedMode = it }
+        field("IV HEX (opcional)", pedIv) { pedIv = it }
+        field("DATOS HEX", pedData) { pedData = it }
+
+        fun clean(s: String): String = s.trim().replace(" ", "").replace(":", "")
+
+        content.addView(button("MAC DUKPT (133)", false) {
+            thread(name = "ped-mac") {
+                val rows = try {
+                    val group = pedGroup.trim().toIntOrNull() ?: throw IllegalArgumentException("grupo inválido")
+                    val data = clean(pedData)
+                    if (data.isEmpty() || data.length % 2 != 0) throw IllegalArgumentException("datos hex inválidos")
+                    val r = Ped.mac(group, data)
+                    listOf("Grupo" to group.toString(), "Datos" to r.data, "MAC" to r.mac, "KSN" to r.ksn)
+                } catch (e: Exception) { listOf("Error" to (e.message ?: e.javaClass.simpleName)) }
+                addOutcome("PED_GET_MAC_DUKPT (133)", rows)
+            }
+        }, below(12))
+        content.addView(button("DUKPT DES (141)", false) {
+            thread(name = "ped-dukpt") {
+                val rows = try {
+                    val group = pedGroup.trim().toIntOrNull() ?: throw IllegalArgumentException("grupo inválido")
+                    val type = pedType.trim().toIntOrNull() ?: throw IllegalArgumentException("tipo inválido")
+                    val mode = pedMode.trim().toIntOrNull() ?: throw IllegalArgumentException("modo inválido")
+                    if (type !in 0..3) throw IllegalArgumentException("tipo fuera de 0..3")
+                    val iv = clean(pedIv)
+                    val data = clean(pedData)
+                    if (iv.length % 2 != 0) throw IllegalArgumentException("IV hex impar")
+                    if (data.isEmpty() || data.length % 2 != 0) throw IllegalArgumentException("datos hex inválidos")
+                    val r = Ped.dukpt(group, type, mode, iv, data)
+                    listOf(
+                        "Grupo" to group.toString(), "Tipo" to type.toString(), "Modo" to mode.toString(),
+                        "Resultado" to r.result, "KSN" to r.ksn,
+                    )
+                } catch (e: Exception) { listOf("Error" to (e.message ?: e.javaClass.simpleName)) }
+                addOutcome("PED_DUKPT_DES (141)", rows)
+            }
+        }, below(6))
+        content.addView(button("AZAR DEL SP", false) {
+            thread(name = "ped-random") {
+                val rows = try { listOf("8 bytes" to Ped.random(8)) }
+                catch (e: Exception) { listOf("Error" to (e.message ?: e.javaClass.simpleName)) }
+                addOutcome("PED_GET_RANDOM (144)", rows)
+            }
+        }, below(6))
+        content.addView(button("CONSOLA PED (id + args)", false) { showPedConsole() }, below(6))
+        content.addView(status, below(10))
+        content.addView(results, below(0))
+    }
+
+    private var pedCmd = "136"
+    private var pedArgs = ""
+    private var pedTimeout = "3000"
+
+    /** Raw PED/POSIL request: id + Parcel hex args + timeout, straight to /dev/socket/posild. */
+    private fun showPedConsole() {
+        screen = "ped-console"
+        content.removeAllViews()
+        content.addView(backLink("PED") { showPed() })
+        content.addView(label("CONSOLA PED · POSIL DIRECTO", 22f, Pal.TEXT, Weight.BOLD, 0.06f).pad(top = 10))
+        content.addView(
+            note(
+                "Un frame POSIL al daemon (por labrootd). Id en decimal o 0x…; args en hex, en el orden " +
+                    "Parcel del método POSIL: los PED suelen escribir campo a campo (int32 LE + byteArray con " +
+                    "prefijo de longitud y relleno a 4), no con contador. Ej. PED_GET_KCV 136: tipo(07 00 00 00) " +
+                    "índice(01 00 00 00) modo(00 00 00 00) buf(00 00 00 00)."
+            ),
+            below(10),
+        )
+        content.addView(label("ID", 10f, Pal.ACCENT, Weight.SEMIBOLD, 0.12f).pad(top = 10))
+        content.addView(editField("p. ej. 136 o 0x88", pedCmd) { pedCmd = it }, below(4))
+        content.addView(label("ARGS HEX", 10f, Pal.ACCENT, Weight.SEMIBOLD, 0.12f).pad(top = 10))
+        content.addView(editField("07000000010000000000000000000000", pedArgs) { pedArgs = it }, below(4))
+        content.addView(label("TIMEOUT MS", 10f, Pal.ACCENT, Weight.SEMIBOLD, 0.12f).pad(top = 10))
+        content.addView(editField("3000", pedTimeout) { pedTimeout = it }, below(4))
+        val res = label("", 12f, Pal.TEXT, Weight.MONO).apply { setTextIsSelectable(true) }
+        content.addView(button("ENVIAR", true) {
+            val rawId = pedCmd.trim()
+            val id = if (rawId.startsWith("0x", true)) rawId.substring(2).toIntOrNull(16) else rawId.toIntOrNull()
+            if (id == null) { res.text = "id inválido"; return@button }
+            val tmo = pedTimeout.trim().toIntOrNull() ?: 3000
+            res.text = "enviando…"
+            thread(name = "ped-console") {
+                val out = try {
+                    val r = Ped.raw(id, pedArgs.trim().replace(" ", ""), tmo)
+                    "daemon=${r.optInt("error")} SP=${r.optInt("code")} ok=${r.optBoolean("ok")}\n" +
+                        r.optString("data").ifEmpty { "(sin datos)" }
+                } catch (e: Exception) { "Error: ${e.message ?: e.javaClass.simpleName}" }
+                runOnUiThread { res.text = out }
+            }
+        }, below(12))
+        content.addView(label("RESPUESTA", 10f, Pal.ACCENT, Weight.SEMIBOLD, 0.12f).pad(top = 10))
+        content.addView(res, below(4))
+    }
+
+
+    // ----------------------------------------------------------------------------- profile sweep
+
+    /**
+     * Reads the same application once per terminal profile and shows what changed. A card
+     * answers the GPO with what the terminal claims to be, so one profile sees one card.
+     */
+    private fun runSweep(aid: String, contactless: Boolean) {
+        screen = "sweep"
+        content.removeAllViews()
+        content.addView(backLink("TARJETA") { shown?.let { showCard(it, null, null) } ?: showHome() })
+        content.addView(label("BARRIDO DE PERFILES", 22f, Pal.TEXT, Weight.BOLD, 0.06f).pad(top = 10))
+        content.addView(label(aid, 12f, Pal.MUTED, Weight.MONO).pad(top = 2))
+        content.addView(
+            note("Vuelve a leer la misma aplicación con varios perfiles de terminal. Mismos comandos de siempre; lo que cambia es quién dice ser el terminal. Deja la tarjeta puesta."),
+            below(10),
+        )
+        val status = label("abriendo lector…", 12f, Pal.ACCENT, Weight.MONO)
+        content.addView(status, below(12))
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(results, below(12))
+        thread(name = "sweep") {
+            val rows = try {
+                Sweep.report(
+                    Reader.sweepProfiles(aid, contactless, Settings.load(applicationContext)) { step ->
+                        runOnUiThread { status.text = step }
+                    }
+                )
+            } catch (e: Exception) {
+                listOf("Barrido interrumpido" to (e.message ?: e.javaClass.simpleName))
+            }
+            runOnUiThread {
+                status.text = ""
+                results.addView(plate {
+                    for ((heading, value) in rows) {
+                        addView(label(heading.uppercase(), 10f, Pal.ACCENT, Weight.SEMIBOLD, 0.12f).pad(top = 10))
+                        addView(label(value, 13f, Pal.TEXT).apply { setTextIsSelectable(true) }.pad(top = 2))
+                    }
+                })
+            }
+        }
     }
 
     private fun openLabMaster() {
@@ -249,6 +515,10 @@ class MainActivity : Activity() {
             actions.addView(button("AUTORIZAR CON NIP", false) { showPinPad(firstAid(result.dump)) },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
         }
+        firstAid(result.dump)?.let { aid ->
+            actions.addView(button("BARRIDO DE PERFILES", false) { runSweep(aid, result.kind != "chip") },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).also { it.rightMargin = dp(8) })
+        }
         actions.addView(button("IMPRIMIR RESUMEN", false) { printSummary(result) },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         content.addView(actions, below(12))
@@ -310,10 +580,10 @@ class MainActivity : Activity() {
         if (dump.applications.isNotEmpty()) {
             content.addView(sectionTitle("SEGURIDAD"))
             for (app in dump.applications) {
-                val a = Analyze.assess(dump.tlvsOf(app), rid = app.aid.take(10), caKeys = settings.caKeys)
+                val a = Analyze.assess(dump.tlvsOf(app), rid = app.aid.take(10), caKeys = settings.caKeys, app = app)
                 content.addView(plate {
                     addView(header("${app.scheme.uppercase()} · ${app.aid}"))
-                    for ((heading, value) in a.report()) {
+                    for ((heading, value) in AidParams.describe(app.aid) + a.report()) {
                         addView(label(heading.uppercase(), 10f, Pal.ACCENT, Weight.SEMIBOLD, 0.12f).pad(top = 10))
                         addView(label(value, 13f, Pal.TEXT).apply { setTextIsSelectable(true) }.pad(top = 2))
                     }

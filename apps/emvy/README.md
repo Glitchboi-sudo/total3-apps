@@ -5,10 +5,12 @@ magnetic stripe), non-EMV NFC (**Calypso / CDMX mobility card**, **NDEF Type 4**
 (the phone's SIM through the root helper, or a SIM placed in the contact card slot). Application
 discovery, full TLV explorer, security assessment, flag search with custom patterns, APDU console
 with presets and mutations, chip + NIP, SAM/PSAM probe, EMVy project export and a settings screen
-that customises the terminal profile, AIDs, presets, patterns and CA public keys. Package
-`cc.lab217.emvy`, v0.3.0, shown on the device as **EMVy Controller**. No card emulation and no
-transaction: it reads. "Authorize with NIP" (one offline plaintext VERIFY per application, then a
-deep re-read of the application) is the only elevation and stays read-only.
+that customises the terminal profile, AIDs, presets, patterns and CA public keys. Since 0.6.0 it
+is built as **EMVy AR** (package `cc.lab217.emvyar`, its own id so it installs next to EMVy
+Controller 0.3.0 on the lab terminal) and adds the PED screen, the bundled CAPK table with full
+certificate-chain checks, the per-AID terminal parameters and the terminal-profile sweep. No card
+emulation and no transaction: it reads. "Authorize with NIP" (one offline plaintext VERIFY per
+application, then a deep re-read of the application) is the only elevation and stays read-only.
 
 ## Icon
 
@@ -26,7 +28,8 @@ to `posrelay` (docs/DEVICE.md). This app is an ordinary `untrusted_app`, so the 
 in **Lab Master's POSIL agent** on `127.0.0.1:9091` (`cardopen` / `cardapdu` / `cardclose`). Lab
 Master is a separate project kept in its own repository,
 [Glitchboi-sudo/lab-master](https://github.com/Glitchboi-sudo/lab-master); it is not vendored here
-(1.4.0 or newer is needed for `allow_pin` on contactless sessions; tested with 1.5.0). The card
+(1.4.0 or newer is needed for `allow_pin` on contactless sessions; tested with 1.5.0 and 1.6.0,
+which adds the `ped` op the PED screen uses). The card
 gate (`Apdu.refusal`: PIN, INTERNAL AUTHENTICATE and GENERATE AC never reach a payment card;
 offline plaintext VERIFY only with `allow_pin`) is enforced in the agent and mirrored in the
 app.
@@ -171,3 +174,31 @@ re-read), `Settings`, `Model` (CardDump), `Agent`,
 
 The look follows the house palette: near black, cream text, one orange accent, hard edges, Chakra
 Petch (SIL OFL 1.1, `licenses/ChakraPetch-OFL.txt`).
+
+
+## Status (2026-12-22) · 0.6.0 (EMVy AR lab build)
+
+- **Own package id**: `cc.lab217.emvyar`, label **EMVy AR**; the 0.3.0 build stays as EMVy
+  Controller (`cc.lab217.emvy`), so both can be installed on the terminal.
+- **Home**: tiles grouped by LECTURA / HERRAMIENTAS / TERMINAL, with the Lab Master bridge state.
+- **PED · LLAVES** (`PED · LLAVES` tile, `Ped.kt`): inventory of the keys the secure processor
+  has loaded (key types and indices, KCV, KSN per DUKPT group), random, and operations with the
+  loaded DUKPT keys — MAC DUKPT (133), DUKPT DES (141) with group/type/mode/IV/data — plus a raw
+  POSIL console. It goes through the agent's `ped` op → `labrootd` → `/dev/socket/posild`
+  (posrelay refuses PED ids for apps). **Read/use only**: no write, erase or key-management op
+  is exposed; DUKPT consumes a KSN step, returned in the answer. Measured on the unit: TIK 7/1
+  and DUKPT group 1 loaded; PED_CALC_DES needs a TLK that is not loaded (0xFED2).
+- **Offline data authentication** (`Oda.kt`, `Capk.kt`): the app ships the scheme CA public keys
+  (CAPK) extracted from the stock payment app's tables, every entry checked against its
+  published SHA-1; a key typed in CONFIGURACIÓN still wins. With an application in hand the
+  check is the whole chain CA → issuer → card (`Oda.verifyChain`: issuer key recovery and
+  signature, ICC key, SSAD), otherwise the single issuer-certificate check. The static data to
+  authenticate is built from the AFL (`offlineAuth` record counts) as Book 2 describes.
+- **Terminal parameters per AID** (`AidParams.kt`): the profile an acquirer configures for each
+  AID (taken from the stock tables) is used to build the GPO, so the card answers what it
+  answers to a real terminal instead of a generic profile.
+- **Terminal-profile sweep** (`Sweep.kt`): reads one AID several times, each with a different
+  terminal profile (no PIN pad, contactless CVM limit, TTQ, …), and reports what changed in the
+  AFL, CVM list and records. Same commands as a normal read.
+- Measured on the unit: EMVy AR 0.6.0 installed next to EMVy Controller; PED inventory,
+  MAC DUKPT and DUKPT DES through the agent; CAPK-based ODA on a real payment card.
